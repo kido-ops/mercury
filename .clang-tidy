@@ -1,0 +1,21 @@
+---
+# Deliberately scoped: useful correctness/modernisation/readability checks
+# without a noisy rule explosion and without checks that push premature
+# abstraction. Revisit as the codebase grows.
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  modernize-*,
+  readability-*,
+  -bugprone-easily-swappable-parameters,
+  -modernize-use-trailing-return-type,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  -readability-function-cognitive-complexity,
+  -readability-braces-around-statements
+
+WarningsAsErrors: ''
+HeaderFilterRegex: '.*/(backend/include/mercury|backend/src)/.*'
+FormatStyle: file
+...
