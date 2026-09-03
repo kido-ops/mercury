@@ -2,10 +2,16 @@
 
 ## Status
 
-Phase 0. This document records the *intended* long-term shape of Mercury. Almost
-everything below is future work and is marked as such. The repository today
-contains only build/test/benchmark/tooling infrastructure and a trivial
-`mercury::version()` function.
+Phase 1A. This document records the *intended* long-term shape of Mercury.
+Almost everything below is future work and is marked as such.
+
+Implemented so far: build/test/benchmark/tooling infrastructure, a trivial
+`mercury::version()` function, and the Phase 1A domain primitives in
+`backend/include/mercury/` — `OrderId`, `InstrumentId`, `Price` (integer
+ticks), `Quantity`, `Side`, and an immutable `Order` value that aggregates
+them. These are pure value types with construction-time validation; there is
+still no order book, matching, event stream, or I/O. See
+`docs/decisions/0002-domain-primitives.md`.
 
 ## Intended long-term layering
 

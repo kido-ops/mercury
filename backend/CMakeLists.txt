@@ -1,14 +1,16 @@
 # ---------------------------------------------------------------------------
 # mercury_core
 #
-# Phase 0: this library exists only to prove that the build, link, test,
-# sanitizer, formatting and CI machinery works end to end. It deliberately
-# contains no trading-domain logic.
+# The deterministic exchange core. Phase 1A adds the fundamental domain value
+# types (identifiers, integer-tick Price, Quantity, Side, Order); it still has
+# no order book, matching, networking, persistence or UI. The library keeps a
+# clean dependency direction: it depends on nothing outside the standard
+# library.
 # ---------------------------------------------------------------------------
 add_library(mercury_core)
 add_library(mercury::core ALIAS mercury_core)
 
-target_sources(mercury_core PRIVATE src/version.cpp)
+target_sources(mercury_core PRIVATE src/version.cpp src/domain.cpp)
 
 target_include_directories(
   mercury_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
