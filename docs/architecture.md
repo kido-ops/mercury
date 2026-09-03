@@ -2,16 +2,29 @@
 
 ## Status
 
-Phase 1A. This document records the *intended* long-term shape of Mercury.
+Phase 1B. This document records the *intended* long-term shape of Mercury.
 Almost everything below is future work and is marked as such.
 
-Implemented so far: build/test/benchmark/tooling infrastructure, a trivial
-`mercury::version()` function, and the Phase 1A domain primitives in
-`backend/include/mercury/` — `OrderId`, `InstrumentId`, `Price` (integer
-ticks), `Quantity`, `Side`, and an immutable `Order` value that aggregates
-them. These are pure value types with construction-time validation; there is
-still no order book, matching, event stream, or I/O. See
-`docs/decisions/0002-domain-primitives.md`.
+Implemented so far:
+
+- Build/test/benchmark/tooling infrastructure and a trivial
+  `mercury::version()` function.
+- **Phase 1A** domain primitives in `backend/include/mercury/` — `OrderId`,
+  `InstrumentId`, `Price` (integer ticks), `Quantity`, `Side`, and an immutable
+  `Order` value. Pure value types with construction-time validation. See
+  `docs/decisions/0002-domain-primitives.md`.
+- **Phase 1B** baseline single-instrument limit order book — `PriceLevel` and
+  `OrderBook`. Bid/ask sides kept in price priority, FIFO time priority within a
+  level, insertion (`OrderBook::add_order`), duplicate-`OrderId` and
+  wrong-instrument rejection, and read-only inspection (best bid/ask as
+  `std::optional<Price>`, level and order counts, `bid_level(Price)` /
+  `ask_level(Price)` lookups, and `const` level-visitor methods). The internal
+  containers (`std::map` of levels, `std::deque` within a level) are private and
+  not part of the API. **No matching yet**: a crossed book is an accepted
+  transient state in Phase 1B and is not exchange behaviour — Phase 1C adds
+  matching. See `docs/decisions/0003-order-book-baseline.md`.
+
+There is still no matching, cancellation, event stream, or I/O.
 
 ## Intended long-term layering
 

@@ -1,0 +1,81 @@
+#include "mercury/order_book.hpp"
+
+#include <stdexcept>
+
+namespace mercury {
+
+namespace {
+
+/// Place an order into one side's level map. Creates the level if this is the
+/// first order at that price. Strong exception guarantee: if append() throws
+/// (only std::bad_alloc is possible), a level that was created solely for this
+/// order is removed again, so the side is left exactly as it was found.
+///
+/// A small file-local template rather than duplicated code: the two sides
+/// differ only in their comparator, and the rollback logic is worth keeping
+/// single-sourced for correctness.
+template <typename LevelMap> void insert_into_side(LevelMap& side, const Order& order) {
+  const auto [level_it, level_created] = side.try_emplace(order.price(), order.price());
+  try {
+    level_it->second.append(order);
+  } catch (...) {
+    if (level_created) {
+      side.erase(level_it);
+    }
+    throw;
+  }
+}
+
+} // namespace
+
+void OrderBook::add_order(const Order& order) {
+  if (order.instrument() != instrument_) {
+    throw std::invalid_argument{"OrderBook::add_order: order is for a different instrument"};
+  }
+  if (active_ids_.contains(order.id())) {
+    throw std::invalid_argument{"OrderBook::add_order: OrderId is already active in this book"};
+  }
+
+  // Reserve the id first. std::set::insert has the strong guarantee, so if it
+  // throws the book is untouched. If a later step throws, undo this one.
+  const auto id_it = active_ids_.insert(order.id()).first;
+
+  try {
+    if (order.side() == Side::Buy) {
+      insert_into_side(bids_, order);
+      ++bid_order_count_;
+    } else {
+      insert_into_side(asks_, order);
+      ++ask_order_count_;
+    }
+  } catch (...) {
+    active_ids_.erase(id_it);
+    throw;
+  }
+}
+
+std::optional<Price> OrderBook::best_bid() const noexcept {
+  if (bids_.empty()) {
+    return std::nullopt;
+  }
+  return bids_.begin()->first;
+}
+
+std::optional<Price> OrderBook::best_ask() const noexcept {
+  if (asks_.empty()) {
+    return std::nullopt;
+  }
+  return asks_.begin()->first;
+}
+
+const PriceLevel* OrderBook::bid_level(Price price) const noexcept {
+  const auto it = bids_.find(price);
+  return it == bids_.end() ? nullptr : &it->second;
+}
+
+const PriceLevel* OrderBook::ask_level(Price price) const noexcept {
+  const auto it = asks_.find(price);
+  return it == asks_.end() ? nullptr : &it->second;
+}
+
+} // namespace mercury

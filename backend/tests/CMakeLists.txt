@@ -15,7 +15,13 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 
 FetchContent_MakeAvailable(googletest)
 
-add_executable(mercury_core_tests version_test.cpp types_test.cpp order_test.cpp)
+add_executable(
+  mercury_core_tests
+  version_test.cpp
+  types_test.cpp
+  order_test.cpp
+  price_level_test.cpp
+  order_book_test.cpp)
 
 target_link_libraries(
   mercury_core_tests PRIVATE mercury::core mercury::warnings
