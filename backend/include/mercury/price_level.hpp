@@ -14,17 +14,21 @@ namespace mercury {
 /// behind it. Time priority here is *positional* - it is the order of
 /// insertion, not any timestamp. Phase 1B deliberately has no clock.
 ///
-/// Phase 1B scope: a level only grows. There is no removal, fill, or quantity
-/// mutation - those arrive with matching in Phase 1C. The only mutation exposed
-/// is append(), which the OrderBook calls; every other member is read-only.
+/// Mutation is driven by the OrderBook. append() adds resting liquidity (the
+/// level-local counterpart of OrderBook::add_order). The matching mutators,
+/// remove_front() for a full fill and reduce_front() for a partial one, are
+/// private and reachable only by OrderBook (declared `friend`), so an
+/// arbitrary consumer cannot consume liquidity out from under the book's
+/// active-id and count bookkeeping. A partial fill leaves the order at the
+/// front, so its time priority survives.
 ///
 /// FIFO storage is a std::deque<Order>. Rationale: a level is conceptually a
-/// queue - append at the back now, and in Phase 1C consume from the front as
-/// orders match. std::deque is the standard container whose complexity
-/// guarantees match that access pattern (amortised O(1) push_back, O(1)
-/// pop_front) without the O(n) shifting a std::vector front-erase would cost or
-/// the per-node indirection of a list. It is the honest baseline, not a
-/// performance claim; Phase 2 will benchmark it against alternatives. See
+/// queue - append at the back, consume from the front as orders match.
+/// std::deque is the standard container whose complexity guarantees match that
+/// access pattern (amortised O(1) push_back, O(1) pop_front) without the O(n)
+/// shifting a std::vector front-erase would cost or the per-node indirection of
+/// a list. It is the honest baseline, not a performance claim; Phase 2 will
+/// benchmark it against alternatives. See
 /// docs/decisions/0003-order-book-baseline.md.
 class PriceLevel {
 public:
@@ -42,11 +46,15 @@ public:
   /// than assumed here.
   [[nodiscard]] Quantity::value_type total_quantity() const noexcept;
 
-  /// FIFO iteration: begin() is the highest time priority (first to trade when
-  /// matching arrives in Phase 1C), end() the lowest. Const-only - consumers
-  /// and tests can read the queue but never mutate it through this view.
+  /// FIFO iteration: begin() is the highest time priority, end() the lowest.
+  /// Const-only - consumers and tests can read the queue but never mutate it
+  /// through this view.
   [[nodiscard]] const_iterator begin() const noexcept { return orders_.begin(); }
   [[nodiscard]] const_iterator end() const noexcept { return orders_.end(); }
+
+  /// The highest time-priority resting order: the next one to trade when this
+  /// level is the best on its side. Precondition: !empty().
+  [[nodiscard]] const Order& front() const noexcept { return orders_.front(); }
 
   /// Append an order behind everyone already resting at this price. The caller
   /// (OrderBook) guarantees order.price() == price(). Strong exception
@@ -54,6 +62,19 @@ public:
   void append(const Order& order);
 
 private:
+  friend class OrderBook;
+
+  /// Remove the fully-filled front order. Precondition: !empty(). Does not
+  /// throw: no allocation, and Order's destructor is trivial. OrderBook-only:
+  /// it does not touch the book's active-id set or order counts.
+  void remove_front() noexcept;
+
+  /// Reduce the front order's quantity by `filled`, in place, so it keeps its
+  /// FIFO position. Precondition: !empty() and
+  /// 0 < filled < front().quantity().value() (a full fill is remove_front()).
+  /// OrderBook-only.
+  void reduce_front(Quantity::value_type filled);
+
   Price price_;
   std::deque<Order> orders_;
 };

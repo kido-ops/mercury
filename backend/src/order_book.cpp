@@ -1,5 +1,6 @@
 #include "mercury/order_book.hpp"
 
+#include <cassert>
 #include <stdexcept>
 
 namespace mercury {
@@ -76,6 +77,39 @@ const PriceLevel* OrderBook::bid_level(Price price) const noexcept {
 const PriceLevel* OrderBook::ask_level(Price price) const noexcept {
   const auto it = asks_.find(price);
   return it == asks_.end() ? nullptr : &it->second;
+}
+
+template <typename LevelMap>
+void OrderBook::consume_front_impl(LevelMap& side, std::size_t& side_order_count, Price price,
+                                   Quantity::value_type quantity) {
+  const auto it = side.find(price);
+  assert(it != side.end() && "consume_front: no level at that price");
+
+  PriceLevel& level = it->second;
+  assert(!level.empty());
+
+  const Quantity::value_type available = level.front().quantity().value();
+  assert(quantity > 0 && quantity <= available);
+
+  if (quantity == available) {
+    const OrderId maker_id = level.front().id();
+    level.remove_front();
+    active_ids_.erase(maker_id);
+    --side_order_count;
+    if (level.empty()) {
+      side.erase(it);
+    }
+  } else {
+    level.reduce_front(quantity);
+  }
+}
+
+void OrderBook::consume_front(Side side, Price price, Quantity::value_type quantity) {
+  if (side == Side::Buy) {
+    consume_front_impl(bids_, bid_order_count_, price, quantity);
+  } else {
+    consume_front_impl(asks_, ask_order_count_, price, quantity);
+  }
 }
 
 } // namespace mercury

@@ -2,17 +2,23 @@
 # mercury_core
 #
 # The deterministic exchange core. Phase 1A added the fundamental domain value
-# types (identifiers, integer-tick Price, Quantity, Side, Order). Phase 1B adds
-# the baseline single-instrument limit order book (PriceLevel, OrderBook):
-# structure, price levels, FIFO ordering, insertion and read-only inspection -
-# no matching yet. The library keeps a clean dependency direction: it depends
-# on nothing outside the standard library.
+# types (identifiers, integer-tick Price, Quantity, Side, Order). Phase 1B added
+# the baseline single-instrument limit order book (PriceLevel, OrderBook).
+# Phase 1C adds price-time-priority matching (Execution, MatchingEngine): the
+# engine drives the book's matching primitives to cross incoming orders against
+# resting liquidity and rest the remainder. The library keeps a clean
+# dependency direction: it depends on nothing outside the standard library.
 # ---------------------------------------------------------------------------
 add_library(mercury_core)
 add_library(mercury::core ALIAS mercury_core)
 
-target_sources(mercury_core PRIVATE src/version.cpp src/domain.cpp src/price_level.cpp
-                                    src/order_book.cpp)
+target_sources(
+  mercury_core
+  PRIVATE src/version.cpp
+          src/domain.cpp
+          src/price_level.cpp
+          src/order_book.cpp
+          src/matching_engine.cpp)
 
 target_include_directories(
   mercury_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)

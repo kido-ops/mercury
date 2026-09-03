@@ -12,4 +12,11 @@ Quantity::value_type PriceLevel::total_quantity() const noexcept {
 
 void PriceLevel::append(const Order& order) { orders_.push_back(order); }
 
+void PriceLevel::remove_front() noexcept { orders_.pop_front(); }
+
+void PriceLevel::reduce_front(Quantity::value_type filled) {
+  Order& head = orders_.front();
+  head = head.with_reduced_quantity(filled);
+}
+
 } // namespace mercury

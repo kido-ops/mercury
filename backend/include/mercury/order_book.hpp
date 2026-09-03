@@ -28,14 +28,20 @@ namespace mercury {
 /// for_each_*_level visitors - none of which name a container type - so the
 /// baseline std::map can be replaced in Phase 2 without an API break.
 ///
-/// Phase 1B scope - IMPORTANT
-/// --------------------------
-/// This book only *rests* orders; it does not match. If a buy at 101 is added
-/// while an ask at 100 rests, both simply sit in the book: the prices cross and
-/// no trade occurs. A crossed book is therefore a normal, expected state in
-/// Phase 1B and must NOT be read as exchange behaviour - matching (Phase 1C)
-/// will make a crossed resting book impossible. There is likewise no
-/// cancellation, modification, fill, or quantity mutation yet.
+/// Matching vs. resting - IMPORTANT
+/// --------------------------------
+/// OrderBook is the low-level resting-liquidity structure. add_order() rests an
+/// order; it never matches, so adding a buy at 101 while an ask at 100 rests
+/// leaves the book crossed, and that is allowed here. Keeping the book
+/// uncrossed is the MatchingEngine's job (Phase 1C): incoming orders go through
+/// MatchingEngine::process(), which trades against resting liquidity first and
+/// only rests the remainder, so a book the engine manages never keeps
+/// matchable crossed liquidity. add_order() stays public as the low-level
+/// resting operation; consume_front() - the primitive that removes or reduces
+/// filled liquidity - is private and reachable only by MatchingEngine
+/// (declared `friend`), so an arbitrary consumer cannot desynchronise the
+/// active-id set or the order counts. There is still no cancellation or
+/// arbitrary modification.
 class OrderBook {
 public:
   explicit OrderBook(InstrumentId instrument) noexcept : instrument_{instrument} {}
@@ -90,6 +96,24 @@ public:
   [[nodiscard]] bool contains(OrderId id) const noexcept { return active_ids_.contains(id); }
 
 private:
+  friend class MatchingEngine;
+
+  /// Consume `quantity` from the front (highest time-priority) resting order of
+  /// the level at (side, price). The MatchingEngine calls this as it fills an
+  /// incoming order against resting liquidity, always for the current best
+  /// level on `side`.
+  ///
+  /// If `quantity` equals the front order's quantity that order is fully
+  /// removed: its OrderId leaves active tracking, the side's order count drops
+  /// by one, and the price level is erased once it becomes empty. Otherwise the
+  /// front order's quantity is reduced in place, keeping its FIFO position;
+  /// counts and active-id tracking are unchanged.
+  ///
+  /// Precondition: a level exists at `price` on `side` and
+  /// 0 < quantity <= that level's front order quantity. Under a valid
+  /// precondition it does not throw and does not allocate.
+  void consume_front(Side side, Price price, Quantity::value_type quantity);
+
   InstrumentId instrument_;
 
   // Baseline representation (internal only - see
@@ -108,6 +132,12 @@ private:
 
   std::size_t bid_order_count_ = 0;
   std::size_t ask_order_count_ = 0;
+
+  // Shared body of consume_front() for whichever side map applies. Declared
+  // here, defined (and instantiated for both sides) in order_book.cpp.
+  template <typename LevelMap>
+  void consume_front_impl(LevelMap& side, std::size_t& side_order_count, Price price,
+                          Quantity::value_type quantity);
 };
 
 } // namespace mercury

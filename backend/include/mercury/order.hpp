@@ -1,6 +1,7 @@
 #ifndef MERCURY_ORDER_HPP
 #define MERCURY_ORDER_HPP
 
+#include <stdexcept>
 #include <type_traits>
 
 #include "mercury/types.hpp"
@@ -23,6 +24,11 @@ namespace mercury {
 /// cancellation and modification. Every field is a validated domain type, so a
 /// constructed Order is always internally consistent - the constructor adds no
 /// checks of its own.
+///
+/// The one transformation Order offers is with_reduced_quantity(): a copy with
+/// a smaller quantity, for the partial-fill case. It returns a new value rather
+/// than mutating, so Order stays immutable and there is no general quantity
+/// setter.
 class Order {
 public:
   constexpr Order(OrderId id, InstrumentId instrument, Side side, Price price,
@@ -34,6 +40,20 @@ public:
   [[nodiscard]] constexpr Side side() const noexcept { return side_; }
   [[nodiscard]] constexpr Price price() const noexcept { return price_; }
   [[nodiscard]] constexpr Quantity quantity() const noexcept { return quantity_; }
+
+  /// A copy of this order with its quantity reduced by `filled`. Used when a
+  /// resting order is partially filled: the id, instrument, side and price are
+  /// unchanged, so the copy can replace the original in place without losing
+  /// its FIFO position. `filled` must be strictly between 0 and the current
+  /// quantity - a zero reduction is a no-op and a full reduction is a removal,
+  /// neither of which this expresses - otherwise std::invalid_argument is
+  /// thrown.
+  [[nodiscard]] constexpr Order with_reduced_quantity(Quantity::value_type filled) const {
+    if (filled <= 0 || filled >= quantity_.value()) {
+      throw std::invalid_argument{"Order::with_reduced_quantity: filled must be in (0, quantity)"};
+    }
+    return Order{id_, instrument_, side_, price_, Quantity{quantity_.value() - filled}};
+  }
 
   [[nodiscard]] constexpr bool operator==(const Order&) const noexcept = default;
 

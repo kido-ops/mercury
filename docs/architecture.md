@@ -2,7 +2,7 @@
 
 ## Status
 
-Phase 1B. This document records the *intended* long-term shape of Mercury.
+Phase 1C. This document records the *intended* long-term shape of Mercury.
 Almost everything below is future work and is marked as such.
 
 Implemented so far:
@@ -11,20 +11,35 @@ Implemented so far:
   `mercury::version()` function.
 - **Phase 1A** domain primitives in `backend/include/mercury/` — `OrderId`,
   `InstrumentId`, `Price` (integer ticks), `Quantity`, `Side`, and an immutable
-  `Order` value. Pure value types with construction-time validation. See
-  `docs/decisions/0002-domain-primitives.md`.
+  `Order` value (plus `Order::with_reduced_quantity`, a copy with a smaller
+  quantity for partial fills). Pure value types with construction-time
+  validation. See `docs/decisions/0002-domain-primitives.md`.
 - **Phase 1B** baseline single-instrument limit order book — `PriceLevel` and
   `OrderBook`. Bid/ask sides kept in price priority, FIFO time priority within a
-  level, insertion (`OrderBook::add_order`), duplicate-`OrderId` and
-  wrong-instrument rejection, and read-only inspection (best bid/ask as
-  `std::optional<Price>`, level and order counts, `bid_level(Price)` /
-  `ask_level(Price)` lookups, and `const` level-visitor methods). The internal
-  containers (`std::map` of levels, `std::deque` within a level) are private and
-  not part of the API. **No matching yet**: a crossed book is an accepted
-  transient state in Phase 1B and is not exchange behaviour — Phase 1C adds
-  matching. See `docs/decisions/0003-order-book-baseline.md`.
+  level, insertion, duplicate-`OrderId` and wrong-instrument rejection, and
+  read-only inspection. The internal containers (`std::map` of levels,
+  `std::deque` within a level) are private and not part of the API. See
+  `docs/decisions/0003-order-book-baseline.md`.
+- **Phase 1C** price-time-priority matching — `Execution` (a minimal trade
+  value: instrument, maker/taker `OrderId`, aggressor `Side`, price, quantity)
+  and `MatchingEngine`, which owns an `OrderBook`.
+  `MatchingEngine::process(order)` crosses an incoming limit order against
+  resting liquidity — best opposite price first, oldest resting order first at
+  each price, stopping when the order is filled, the opposite side is empty, or
+  the best opposite price no longer crosses the limit — and rests any unfilled
+  remainder on the incoming order's side at its original limit price. It
+  returns the executions produced (`std::vector<Execution>`). **Every trade
+  executes at the resting (maker) order's price**, not the incoming order's.
+  Partial fills work on both sides: a partially filled resting order keeps its
+  FIFO position; a partially filled incoming order rests its remainder. After a
+  successful `process()` the managed book holds no matchable crossed
+  liquidity (`best_bid < best_ask` whenever both sides are non-empty).
+  `OrderBook` on its own is still a low-level structure that permits a crossed
+  book — not crossing it is the engine's responsibility. See
+  `docs/decisions/0004-matching-engine.md`.
 
-There is still no matching, cancellation, event stream, or I/O.
+There is still no cancellation, order modification, market orders, event
+stream, or I/O.
 
 ## Intended long-term layering
 
