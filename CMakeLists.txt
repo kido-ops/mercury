@@ -43,6 +43,8 @@ option(MERCURY_BUILD_TESTS "Build Mercury unit tests" ON)
 option(MERCURY_BUILD_BENCHMARKS "Build Mercury benchmarks" ON)
 option(MERCURY_ENABLE_ASAN "Build with AddressSanitizer" OFF)
 option(MERCURY_ENABLE_UBSAN "Build with UndefinedBehaviorSanitizer" OFF)
+option(MERCURY_ENABLE_PROFILING "Build with gprof (-pg) instrumentation, including mercury_core" OFF)
+option(MERCURY_BUILD_PROFILING_DRIVERS "Build Phase 2B gprof amplification drivers (backend/benchmarks/profiling)" OFF)
 
 # ---------------------------------------------------------------------------
 # Shared, opt-in compile/link option carriers
@@ -87,6 +89,23 @@ if(MERCURY_ENABLE_ASAN OR MERCURY_ENABLE_UBSAN)
   add_compile_options(${mercury_sanitizer_flags})
   add_link_options(${mercury_sanitizer_flags})
   message(STATUS "Mercury sanitizer flags: ${mercury_sanitizer_flags}")
+endif()
+
+# Phase 2B profiling build: -pg (gprof instrumentation) applied globally, the
+# same way sanitizer flags are, so it reaches mercury_core's own object files
+# (a separately compiled static library, not just the profiling driver
+# executables that link it) as well as anything else in the build. Off by
+# default; never applied to the normal build, CI, or Phase 2A benchmark
+# numbers. GCC only - Clang's gprof-format output support is inconsistent, and
+# this project's benchmarked/profiled build has always used g++. See
+# docs/decisions/0008-profiling-findings.md.
+if(MERCURY_ENABLE_PROFILING)
+  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    message(FATAL_ERROR "MERCURY_ENABLE_PROFILING requires GCC (gprof).")
+  endif()
+  add_compile_options(-pg)
+  add_link_options(-pg)
+  message(STATUS "Mercury profiling: -pg enabled (gprof)")
 endif()
 
 # ---------------------------------------------------------------------------

@@ -7,6 +7,13 @@ including why every timed benchmark uses manual timing
 (`state.SetIterationTime()` + `->UseManualTime()`) rather than
 `state.PauseTiming()`/`ResumeTiming()`.
 
+Phase 2B added `profiling_decomposition_benchmark.cpp` (still Google
+Benchmark, still in this binary — see below) and a separate directory,
+`profiling/`, of gprof amplification drivers that are **not** Google
+Benchmark and are off by default. See
+`docs/decisions/0008-profiling-findings.md` for the full profiling
+methodology and findings.
+
 ## Configure and build
 
 ```sh
@@ -75,6 +82,25 @@ Google Benchmark filters by regex against the benchmark name:
 | `mixed_workload_benchmark.cpp` | F | A small deterministic (fixed-seed) mixed process/cancel/replace script replayed end to end, at three sizes |
 | `support/fixtures.hpp` | — | Shared deterministic book builders, the mixed-workload generator, and `time_manual()` |
 | `version_benchmark.cpp` | — | Phase 0 harness canary (`BM_Version`) — meaningless number, proves the binary compiles/links/runs |
+| `profiling_decomposition_benchmark.cpp` | Phase 2B | `BM_Primitive_*`: bare `std::set<OrderId>`/`std::deque<Order>`/`std::map<Price,PriceLevel>` operations, at the same sizes as the benchmarks above — supporting evidence only, see ADR 0008 |
+
+## Phase 2B profiling drivers (`profiling/`)
+
+Off by default (`-DMERCURY_BUILD_PROFILING_DRIVERS=ON` to build them). Plain
+executables — no Google Benchmark, no gtest — that repeat one target
+operation many times so a sampling/instrumenting profiler (gprof) has enough
+signal to attribute cost to specific functions. **Not benchmarks**: never
+read their printed latency numbers as Phase 2A results, and never quote
+timing from a `-DMERCURY_ENABLE_PROFILING=ON` (`-pg`) build at all. See
+`docs/decisions/0008-profiling-findings.md` for the full methodology,
+per-target amplification design, gprof commands, and findings.
+
+| Driver | Covers |
+|---|---|
+| `profile_cancel <early\|middle\|late\|missing> [iterations]` | `BM_Cancel_*` |
+| `profile_replace <noop\|downsize\|upsize\|movenoncrossing\|movecrossing> [iterations]` | `BM_Replace_*` |
+| `profile_sweep <levels> [iterations]` | `BM_Process_Sweep` |
+| `profile_rest_newlevel [iterations]` | `BM_Process_Rest_NewLevel` |
 
 ## Phase 2C before/after targets
 

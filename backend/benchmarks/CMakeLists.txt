@@ -21,7 +21,8 @@ add_executable(
   matching_benchmark.cpp
   cancel_benchmark.cpp
   replace_benchmark.cpp
-  mixed_workload_benchmark.cpp)
+  mixed_workload_benchmark.cpp
+  profiling_decomposition_benchmark.cpp)
 
 # So benchmark sources can `#include "support/fixtures.hpp"`.
 target_include_directories(mercury_core_benchmarks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -29,3 +30,10 @@ target_include_directories(mercury_core_benchmarks PRIVATE ${CMAKE_CURRENT_SOURC
 target_link_libraries(
   mercury_core_benchmarks PRIVATE mercury::core mercury::warnings
                                   benchmark::benchmark_main)
+
+# Phase 2B gprof amplification drivers: plain executables (no Google
+# Benchmark, no gtest), off by default, built only when explicitly requested.
+# See backend/benchmarks/profiling/ and docs/decisions/0008-profiling-findings.md.
+if(MERCURY_BUILD_PROFILING_DRIVERS)
+  add_subdirectory(profiling)
+endif()

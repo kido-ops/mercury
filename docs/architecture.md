@@ -2,7 +2,7 @@
 
 ## Status
 
-Phase 2A. This document records the *intended* long-term shape of Mercury.
+Phase 2B. This document records the *intended* long-term shape of Mercury.
 Almost everything below is future work and is marked as such.
 
 Implemented so far:
@@ -90,6 +90,24 @@ Implemented so far:
   smoothing for feasibility. See `backend/benchmarks/README.md` for how to run
   them and `docs/decisions/0007-baseline-benchmarks.md` for the full
   methodology and the Pause/Resume finding.
+- **Phase 2B** profiling and latency investigation, ahead of Phase 2C
+  data-structure optimisation. No production code changed. Since `perf` and
+  `valgrind` are unavailable in this environment, `gprof` is the primary
+  tool, fed by a new `backend/benchmarks/profiling/` directory of
+  target-specific gprof amplification drivers (plain executables, no Google
+  Benchmark, no gtest, off by default) plus a small set of Google-Benchmark
+  decomposition primitives (`profiling_decomposition_benchmark.cpp`) and an
+  exact allocation counter used only by the drivers. A new, off-by-default
+  `MERCURY_ENABLE_PROFILING` CMake option adds `-pg` globally (verified to
+  reach `mercury_core`'s own object files, not just the drivers) for a
+  separate build tree used only to generate gprof data; no Phase 2A number
+  is affected. Findings confirmed the documented O(N) cancel/replace scan
+  runs one to three times per mutating operation (not merely once, per two
+  source-level redundancies identified and confirmed by exact call count),
+  and produced exact allocation evidence for `Sweep` and `Replace_MoveCrossing`.
+  `Cancel_Early`'s cause remains open. See
+  `docs/decisions/0008-profiling-findings.md` for the full methodology,
+  per-target findings, and ranked Phase 2C candidates.
 
 There is still no market orders, time-in-force, event stream, or I/O.
 
