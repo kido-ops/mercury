@@ -36,12 +36,23 @@ namespace mercury {
 /// uncrossed is the MatchingEngine's job (Phase 1C): incoming orders go through
 /// MatchingEngine::process(), which trades against resting liquidity first and
 /// only rests the remainder, so a book the engine manages never keeps
-/// matchable crossed liquidity. add_order() stays public as the low-level
-/// resting operation; consume_front() - the primitive that removes or reduces
-/// filled liquidity - is private and reachable only by MatchingEngine
-/// (declared `friend`), so an arbitrary consumer cannot desynchronise the
-/// active-id set or the order counts. There is still no cancellation or
-/// arbitrary modification.
+/// matchable crossed liquidity.
+///
+/// add_order() stays public as the low-level resting operation. Every other
+/// mutation is private and reachable only by MatchingEngine (declared
+/// `friend`), so an arbitrary consumer cannot desynchronise the active-id set
+/// or the order counts:
+///   * consume_front() removes/reduces filled liquidity at the front of a
+///     level (Phase 1C matching);
+///   * remove_resting() / reduce_resting() locate an order anywhere by
+///     OrderId and take it out or shrink it in place (Phase 1D
+///     cancel / modify-replace), and find_resting() peeks one by OrderId.
+/// The public order-management surface is MatchingEngine::process / cancel /
+/// replace; because replace routes removals and re-matching back through the
+/// engine's matching path, a book the engine manages is never left crossed.
+/// These by-id operations do a linear scan - the honest baseline; Phase 2 may
+/// add a location index if benchmarks justify it. See
+/// docs/decisions/0005-cancel-replace.md.
 class OrderBook {
 public:
   explicit OrderBook(InstrumentId instrument) noexcept : instrument_{instrument} {}
@@ -114,6 +125,28 @@ private:
   /// precondition it does not throw and does not allocate.
   void consume_front(Side side, Price price, Quantity::value_type quantity);
 
+  /// Peek at the resting order with `id`, returning a copy (never a pointer
+  /// into a level, which a later mutation could dangle), or std::nullopt if no
+  /// such order is resting. O(log N) fast-negative via active_ids_, else an
+  /// O(N) scan. Used by replace() to read an order's side / price / quantity
+  /// before deciding between the in-slot fast path and the remove-then-rematch
+  /// general path.
+  [[nodiscard]] std::optional<Order> find_resting(OrderId id) const noexcept;
+
+  /// Remove the resting order with `id` from wherever it sits: erase it from its
+  /// level's queue, drop `id` from active tracking, decrement that side's order
+  /// count, and erase the level if it became empty. Returns the removed order,
+  /// or std::nullopt if `id` was not resting. noexcept and fully atomic - it
+  /// either removes the order or changes nothing. Backs MatchingEngine::cancel
+  /// and the replace() general path.
+  std::optional<Order> remove_resting(OrderId id) noexcept;
+
+  /// Shrink the resting order with `id` to `new_quantity` in its current queue
+  /// slot, so it keeps its FIFO position; counts and active-id tracking are
+  /// unchanged. This is replace()'s same-price downsize fast path.
+  /// Precondition: `id` is resting and 0 < new_quantity < its current quantity.
+  void reduce_resting(OrderId id, Quantity::value_type new_quantity);
+
   InstrumentId instrument_;
 
   // Baseline representation (internal only - see
@@ -124,10 +157,12 @@ private:
   std::map<Price, PriceLevel, std::greater<>> bids_; // highest price first
   std::map<Price, PriceLevel, std::less<>> asks_;    // lowest price first
 
-  // Membership set for duplicate-OrderId rejection. It holds ids only, not
-  // locations: it is not an order index and must not grow into one for
-  // cancellation (Phase 1C+). std::set reuses the total order OrderId already
-  // defines, so it needs no std::hash specialisation.
+  // Membership set for duplicate-OrderId rejection and a fast negative answer
+  // for the by-id lookups. It holds ids only, not locations: in Phase 1D
+  // cancel/replace still find an order by scanning the levels. Growing this
+  // into an OrderId -> location index is a Phase 2 option, to be justified by a
+  // benchmark rather than assumed. std::set reuses the total order OrderId
+  // already defines, so it needs no std::hash specialisation.
   std::set<OrderId> active_ids_;
 
   std::size_t bid_order_count_ = 0;
@@ -138,6 +173,17 @@ private:
   template <typename LevelMap>
   void consume_front_impl(LevelMap& side, std::size_t& side_order_count, Price price,
                           Quantity::value_type quantity);
+
+  // Per-side scan helpers for the by-id operations, mirroring
+  // consume_front_impl. Defined and instantiated for both sides in
+  // order_book.cpp. scan_remove_impl erases the matching order, fixes the side
+  // count, and drops an emptied level, returning the removed order.
+  // scan_reduce_impl shrinks the matching order in place. Both return whether
+  // this side held `id`.
+  template <typename LevelMap>
+  std::optional<Order> scan_remove_impl(LevelMap& side, std::size_t& side_order_count, OrderId id);
+  template <typename LevelMap>
+  bool scan_reduce_impl(LevelMap& side, OrderId id, Quantity::value_type new_quantity);
 };
 
 } // namespace mercury

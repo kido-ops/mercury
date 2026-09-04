@@ -1,6 +1,7 @@
 #ifndef MERCURY_MATCHING_ENGINE_HPP
 #define MERCURY_MATCHING_ENGINE_HPP
 
+#include <optional>
 #include <vector>
 
 #include "mercury/execution.hpp"
@@ -42,13 +43,30 @@ namespace mercury {
 /// After a successful process(), the managed book holds no matchable crossed
 /// liquidity: when both sides are non-empty, best_bid < best_ask.
 ///
-/// Exception safety (see docs/decisions/0004-matching-engine.md):
+/// Order management (Phase 1D)
+/// ---------------------------
+/// cancel(id) removes a resting order by OrderId. replace(id, price, quantity)
+/// amends one: a same-price downsize keeps the order's FIFO position; a
+/// same-price upsize, and any price change, lose it (the order goes to the back
+/// of its price level, after re-matching for a price change). replace takes no
+/// Side or InstrumentId - both are inherited from the existing order, so a
+/// side or instrument change is simply not expressible; do cancel + process
+/// instead. A price change is handled as "remove the old order, then run the
+/// replacement through the normal matching path", so replace introduces no new
+/// matching logic and never leaves the managed book crossed.
+///
+/// Exception safety (see docs/decisions/0004-matching-engine.md and
+/// docs/decisions/0005-cancel-replace.md):
 ///   * Wrong instrument and duplicate active OrderId are rejected up front,
 ///     before any matching or mutation; the engine is left unchanged.
 ///   * Once matching has begun, a std::bad_alloc (accumulating the result
 ///     vector, or resting the remainder) can leave the book with some fills
 ///     already applied and the remainder un-rested. Phase 1C does not roll
 ///     this back and does not claim a whole-operation strong guarantee.
+///   * cancel() and the replace() same-price fast path are noexcept / strong.
+///     replace()'s general path removes the old order first, then inherits the
+///     narrow matching guarantee above: on a mid-match std::bad_alloc the old
+///     order is already gone and is not restored.
 class MatchingEngine {
 public:
   explicit MatchingEngine(InstrumentId instrument) noexcept : book_{instrument} {}
@@ -68,7 +86,35 @@ public:
   /// book. The engine is unchanged in that case.
   std::vector<Execution> process(const Order& incoming);
 
+  /// Cancel the resting order with `id`. Returns true if an order was removed,
+  /// false if `id` is not currently resting (already filled, already cancelled,
+  /// or never seen) - a normal outcome, not an error. noexcept and atomic:
+  /// either the order is removed or nothing changes. Cancelling never matches
+  /// and produces no executions.
+  [[nodiscard]] bool cancel(OrderId id) noexcept;
+
+  /// Replace the resting order with `id` with one for `new_price` and
+  /// `new_quantity` (its Side and InstrumentId are kept). Returns std::nullopt
+  /// if `id` is not currently resting - nothing changes. Otherwise returns the
+  /// executions the replacement caused (empty for a pure downsize, a no-op
+  /// resize, or a re-rest that does not cross); the replacement keeps `id`.
+  ///
+  /// FIFO priority: a same-price decrease keeps the order's queue slot; a
+  /// same-price increase, and any price change, move it to the back of its
+  /// price level. A price change removes the old order and routes the
+  /// replacement through the same matching path as process(), so the book is
+  /// never left crossed. See the class comment for the failure guarantee.
+  [[nodiscard]] std::optional<std::vector<Execution>> replace(OrderId id, Price new_price,
+                                                              Quantity new_quantity);
+
 private:
+  /// Shared body of process(): cross `incoming` against resting liquidity, then
+  /// rest any remainder. No instrument / duplicate-id validation - process()
+  /// does that first, and replace()'s general path has already freed `id` and
+  /// built a replacement for this instrument and side. Behaviour-identical to
+  /// the loop that used to live inline in process().
+  std::vector<Execution> match_and_rest(const Order& incoming);
+
   OrderBook book_;
 };
 

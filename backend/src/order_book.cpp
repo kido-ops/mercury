@@ -1,6 +1,7 @@
 #include "mercury/order_book.hpp"
 
 #include <cassert>
+#include <optional>
 #include <stdexcept>
 
 namespace mercury {
@@ -110,6 +111,89 @@ void OrderBook::consume_front(Side side, Price price, Quantity::value_type quant
   } else {
     consume_front_impl(asks_, ask_order_count_, price, quantity);
   }
+}
+
+template <typename LevelMap>
+std::optional<Order> OrderBook::scan_remove_impl(LevelMap& side, std::size_t& side_order_count,
+                                                 OrderId id) {
+  for (auto it = side.begin(); it != side.end(); ++it) {
+    PriceLevel& level = it->second;
+
+    std::optional<Order> found;
+    for (const Order& order : level) {
+      if (order.id() == id) {
+        found = order;
+        break;
+      }
+    }
+    if (!found.has_value()) {
+      continue;
+    }
+
+    [[maybe_unused]] const bool erased = level.remove(id);
+    assert(erased && "scan_remove_impl: level lost the id between find and remove");
+    --side_order_count;
+    if (level.empty()) {
+      side.erase(it);
+    }
+    return found;
+  }
+  return std::nullopt;
+}
+
+template <typename LevelMap>
+bool OrderBook::scan_reduce_impl(LevelMap& side, OrderId id, Quantity::value_type new_quantity) {
+  for (auto& entry : side) {
+    if (entry.second.reduce(id, new_quantity)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::optional<Order> OrderBook::find_resting(OrderId id) const noexcept {
+  if (!active_ids_.contains(id)) {
+    return std::nullopt;
+  }
+  for (const auto& entry : bids_) {
+    for (const Order& order : entry.second) {
+      if (order.id() == id) {
+        return order;
+      }
+    }
+  }
+  for (const auto& entry : asks_) {
+    for (const Order& order : entry.second) {
+      if (order.id() == id) {
+        return order;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<Order> OrderBook::remove_resting(OrderId id) noexcept {
+  if (!active_ids_.contains(id)) {
+    return std::nullopt;
+  }
+
+  std::optional<Order> removed = scan_remove_impl(bids_, bid_order_count_, id);
+  if (!removed.has_value()) {
+    removed = scan_remove_impl(asks_, ask_order_count_, id);
+  }
+  if (removed.has_value()) {
+    active_ids_.erase(id);
+  }
+  return removed;
+}
+
+void OrderBook::reduce_resting(OrderId id, Quantity::value_type new_quantity) {
+  assert(active_ids_.contains(id) && "reduce_resting: id is not active");
+  if (scan_reduce_impl(bids_, id, new_quantity)) {
+    return;
+  }
+  [[maybe_unused]] const bool reduced = scan_reduce_impl(asks_, id, new_quantity);
+  assert(reduced && "reduce_resting: id is active but not resting on either side");
 }
 
 } // namespace mercury

@@ -2,7 +2,7 @@
 
 ## Status
 
-Phase 1C. This document records the *intended* long-term shape of Mercury.
+Phase 1D. This document records the *intended* long-term shape of Mercury.
 Almost everything below is future work and is marked as such.
 
 Implemented so far:
@@ -37,9 +37,25 @@ Implemented so far:
   `OrderBook` on its own is still a low-level structure that permits a crossed
   book — not crossing it is the engine's responsibility. See
   `docs/decisions/0004-matching-engine.md`.
+- **Phase 1D** cancellation and modify/replace of resting orders.
+  `MatchingEngine::cancel(id)` removes a resting order by `OrderId` (returns
+  `false` if it is not resting — a normal outcome, not an error).
+  `MatchingEngine::replace(id, price, quantity)` amends one, keeping its
+  `OrderId`: a same-price size *decrease* keeps the order's FIFO position (it is
+  shrunk in place); a same-price *increase*, and any *price change*, send it to
+  the back of its price level. A price change is executed as "remove the old
+  order, then run the replacement through the same matching path as
+  `process()`", so `replace` adds no new matching logic and never leaves the
+  managed book crossed. `replace` takes no `Side` or `InstrumentId`, so a side
+  or instrument change is not expressible — do `cancel` + `process`. Both
+  operations locate the order by a linear scan of the book (`active_ids_` gives
+  an O(log N) fast negative); this is the honest baseline, and Phase 2 may add a
+  location index if a benchmark justifies it. `OrderBook` gained private
+  `find_resting` / `remove_resting` / `reduce_resting` primitives, reachable
+  only by `MatchingEngine` (like `consume_front`); its public surface is
+  unchanged. See `docs/decisions/0005-cancel-replace.md`.
 
-There is still no cancellation, order modification, market orders, event
-stream, or I/O.
+There is still no market orders, time-in-force, event stream, or I/O.
 
 ## Intended long-term layering
 

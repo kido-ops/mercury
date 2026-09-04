@@ -23,7 +23,8 @@ add_executable(
   price_level_test.cpp
   order_book_test.cpp
   execution_test.cpp
-  matching_engine_test.cpp)
+  matching_engine_test.cpp
+  cancel_replace_test.cpp)
 
 target_link_libraries(
   mercury_core_tests PRIVATE mercury::core mercury::warnings

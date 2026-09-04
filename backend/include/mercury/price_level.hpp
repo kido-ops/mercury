@@ -22,6 +22,13 @@ namespace mercury {
 /// active-id and count bookkeeping. A partial fill leaves the order at the
 /// front, so its time priority survives.
 ///
+/// Phase 1D adds two more OrderBook-only mutators for cancellation and
+/// modify/replace: remove(OrderId) takes an order out from anywhere in the
+/// queue (not just the front), and reduce(OrderId, new_quantity) shrinks an
+/// order in its current slot so a same-price downsize keeps its FIFO position.
+/// Both do a linear scan of the level; they are the honest baseline, not a
+/// performance claim (see docs/decisions/0005-cancel-replace.md).
+///
 /// FIFO storage is a std::deque<Order>. Rationale: a level is conceptually a
 /// queue - append at the back, consume from the front as orders match.
 /// std::deque is the standard container whose complexity guarantees match that
@@ -74,6 +81,22 @@ private:
   /// 0 < filled < front().quantity().value() (a full fill is remove_front()).
   /// OrderBook-only.
   void reduce_front(Quantity::value_type filled);
+
+  /// Remove the resting order with `id` from anywhere in this level, closing the
+  /// gap and preserving the relative order of the survivors. Linear scan.
+  /// Returns true if an order was removed, false if `id` is not at this level.
+  /// noexcept: erasing shifts trivially-copyable Orders, which neither allocates
+  /// nor throws. OrderBook-only: it does not touch the book's active-id set or
+  /// order counts.
+  bool remove(OrderId id) noexcept;
+
+  /// Reduce the resting order with `id` to `new_quantity`, in its current slot,
+  /// so it keeps its FIFO position. Linear scan. Returns true if the order was
+  /// found and reduced, false if `id` is not at this level. Precondition (when
+  /// found): 0 < new_quantity < that order's current quantity - a no-op resize
+  /// and a full removal are the caller's to detect, not this method's.
+  /// OrderBook-only.
+  bool reduce(OrderId id, Quantity::value_type new_quantity);
 
   Price price_;
   std::deque<Order> orders_;
