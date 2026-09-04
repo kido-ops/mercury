@@ -2,7 +2,7 @@
 
 ## Status
 
-Phase 1E. This document records the *intended* long-term shape of Mercury.
+Phase 2A. This document records the *intended* long-term shape of Mercury.
 Almost everything below is future work and is marked as such.
 
 Implemented so far:
@@ -74,6 +74,22 @@ Implemented so far:
   O(N) cancel lookup. `PriceLevel::total_quantity()` sums `int64` with no cap;
   this is documented as a known unbounded-accumulation point and tests keep
   magnitudes far below the ceiling. See `docs/decisions/0006-invariant-testing.md`.
+- **Phase 2A** a Google Benchmark baseline for the current implementation,
+  ahead of Phase 2B profiling and Phase 2C data-structure optimisation. No
+  production code changed. `backend/benchmarks/` gained a benchmark-only
+  fixture layer (`support/fixtures.hpp`, independent of the Phase 1E test
+  oracle) and files covering resting insertion, one-level matching, multi-level
+  sweeps, cancellation scaling, all five `replace()` cases, and a small
+  deterministic mixed workload — all driven through `MatchingEngine`'s public
+  API. Every timed benchmark uses `state.SetIterationTime()` +
+  `->UseManualTime()`, not `state.PauseTiming()`/`ResumeTiming()`: the latter
+  was tried first and, cross-checked against a plain `std::chrono` measurement,
+  found to misreport by one to two orders of magnitude when per-iteration setup
+  is non-trivial. Benchmarks whose fixture rebuild scales with book size fix a
+  uniform iteration count to bound run time, trading some statistical
+  smoothing for feasibility. See `backend/benchmarks/README.md` for how to run
+  them and `docs/decisions/0007-baseline-benchmarks.md` for the full
+  methodology and the Pause/Resume finding.
 
 There is still no market orders, time-in-force, event stream, or I/O.
 

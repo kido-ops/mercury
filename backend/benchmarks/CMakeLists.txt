@@ -14,7 +14,17 @@ set(BENCHMARK_ENABLE_GTEST_TESTS OFF CACHE BOOL "" FORCE)
 
 FetchContent_MakeAvailable(benchmark)
 
-add_executable(mercury_core_benchmarks version_benchmark.cpp)
+add_executable(
+  mercury_core_benchmarks
+  version_benchmark.cpp
+  insertion_benchmark.cpp
+  matching_benchmark.cpp
+  cancel_benchmark.cpp
+  replace_benchmark.cpp
+  mixed_workload_benchmark.cpp)
+
+# So benchmark sources can `#include "support/fixtures.hpp"`.
+target_include_directories(mercury_core_benchmarks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 target_link_libraries(
   mercury_core_benchmarks PRIVATE mercury::core mercury::warnings
