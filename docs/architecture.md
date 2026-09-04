@@ -2,7 +2,7 @@
 
 ## Status
 
-Phase 1D. This document records the *intended* long-term shape of Mercury.
+Phase 1E. This document records the *intended* long-term shape of Mercury.
 Almost everything below is future work and is marked as such.
 
 Implemented so far:
@@ -54,6 +54,26 @@ Implemented so far:
   `find_resting` / `remove_resting` / `reduce_resting` primitives, reachable
   only by `MatchingEngine` (like `consume_front`); its public surface is
   unchanged. See `docs/decisions/0005-cancel-replace.md`.
+- **Phase 1E** the correctness / regression safety net for the matching core,
+  ahead of Phase 2 optimisation. No production code changed. A shared
+  `backend/tests/support/` layer holds a strengthened canonical
+  `ExpectBookInvariants` (instrument, level-price, unique resting ids ⇔
+  `order_count`, `best_bid`/`best_ask` ⇔ first visible level, level-count and
+  level-total agreement, uncrossed), a self-contained `ExpectExecutionInvariants`
+  (only what the returned executions + submitted order + post-op book can
+  establish) and an `ExpectMakerTransitions` that checks maker fill price, FIFO
+  victim order and exact partial-fill reduction against an explicit pre-operation
+  `BookSnapshot`. A deliberately naive vector-based `ReferenceEngine` re-derives
+  the same documented semantics with the opposite data-structure choices and is
+  used as a differential oracle: scripted scenarios and fixed-seed
+  `std::mt19937_64` generated sequences (5 seeds × ~1000 ops) run through both
+  the engine and the oracle in lockstep, checking every invariant after every
+  operation and replaying the recorded script for determinism. All behaviour is
+  asserted through the public const API — never container internals — so it
+  stays valid when Phase 2 replaces `std::map` / `std::deque` / `std::set` or the
+  O(N) cancel lookup. `PriceLevel::total_quantity()` sums `int64` with no cap;
+  this is documented as a known unbounded-accumulation point and tests keep
+  magnitudes far below the ceiling. See `docs/decisions/0006-invariant-testing.md`.
 
 There is still no market orders, time-in-force, event stream, or I/O.
 

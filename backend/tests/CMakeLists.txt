@@ -24,7 +24,15 @@ add_executable(
   order_book_test.cpp
   execution_test.cpp
   matching_engine_test.cpp
-  cancel_replace_test.cpp)
+  cancel_replace_test.cpp
+  invariant_test.cpp
+  sequence_test.cpp
+  generated_test.cpp
+  support/book_testing.cpp
+  support/reference_engine.cpp)
+
+# So the engine-level suites can `#include "support/book_testing.hpp"`.
+target_include_directories(mercury_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 target_link_libraries(
   mercury_core_tests PRIVATE mercury::core mercury::warnings

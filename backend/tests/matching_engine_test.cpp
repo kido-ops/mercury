@@ -1,12 +1,8 @@
 #include "mercury/matching_engine.hpp"
 
-#include <cstdint>
 #include <optional>
-#include <ostream>
-#include <sstream>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "mercury/execution.hpp"
@@ -14,137 +10,13 @@
 #include "mercury/order_book.hpp"
 #include "mercury/price_level.hpp"
 #include "mercury/types.hpp"
+#include "support/book_testing.hpp"
 
 #include <gtest/gtest.h>
 
-// Readable failure output for Execution (GoogleTest finds this by ADL).
-namespace mercury {
-void PrintTo(const Execution& e, std::ostream* os) {
-  *os << "Exec{maker=" << e.maker().value() << " taker=" << e.taker().value() << " "
-      << (e.aggressor() == Side::Buy ? "BUY" : "SELL") << " " << e.quantity().value() << " @ "
-      << e.price().ticks() << "}";
-}
-} // namespace mercury
-
 namespace {
 
-constexpr std::uint32_t kInstrument = 1;
-
-mercury::Order make(std::uint64_t id, mercury::Side side, std::int64_t price, std::int64_t quantity,
-                    std::uint32_t instrument = kInstrument) {
-  return mercury::Order{mercury::OrderId{id}, mercury::InstrumentId{instrument}, side,
-                        mercury::Price{price}, mercury::Quantity{quantity}};
-}
-
-mercury::Order buy(std::uint64_t id, std::int64_t price, std::int64_t quantity) {
-  return make(id, mercury::Side::Buy, price, quantity);
-}
-
-mercury::Order sell(std::uint64_t id, std::int64_t price, std::int64_t quantity) {
-  return make(id, mercury::Side::Sell, price, quantity);
-}
-
-mercury::Execution ex(std::uint64_t maker, std::uint64_t taker, mercury::Side aggressor,
-                      std::int64_t price, std::int64_t quantity) {
-  return mercury::Execution{mercury::InstrumentId{kInstrument},
-                            mercury::OrderId{maker},
-                            mercury::OrderId{taker},
-                            aggressor,
-                            mercury::Price{price},
-                            mercury::Quantity{quantity}};
-}
-
-using IdQty = std::pair<std::uint64_t, std::int64_t>;
-
-std::vector<IdQty> level_pairs(const mercury::PriceLevel* level) {
-  std::vector<IdQty> out;
-  if (level != nullptr) {
-    for (const mercury::Order& order : *level) {
-      out.emplace_back(order.id().value(), order.quantity().value());
-    }
-  }
-  return out;
-}
-
-// A stable textual view of the resting book, built only from public accessors.
-std::string describe(const mercury::OrderBook& book) {
-  std::ostringstream out;
-  out << "n=" << book.order_count() << " nb=" << book.bid_order_count()
-      << " na=" << book.ask_order_count() << " lb=" << book.bid_level_count()
-      << " la=" << book.ask_level_count();
-
-  out << " bb=";
-  if (const std::optional<mercury::Price> bb = book.best_bid(); bb.has_value()) {
-    out << bb->ticks();
-  } else {
-    out << '-';
-  }
-  out << " ba=";
-  if (const std::optional<mercury::Price> ba = book.best_ask(); ba.has_value()) {
-    out << ba->ticks();
-  } else {
-    out << '-';
-  }
-
-  const auto dump = [&out](char tag, const mercury::PriceLevel& level) {
-    out << ' ' << tag << level.price().ticks() << '(';
-    for (const mercury::Order& order : level) {
-      out << order.id().value() << ':' << order.quantity().value() << ',';
-    }
-    out << ')';
-  };
-  book.for_each_bid_level([&](const mercury::PriceLevel& level) { dump('B', level); });
-  book.for_each_ask_level([&](const mercury::PriceLevel& level) { dump('A', level); });
-  return out.str();
-}
-
-// Checks every post-process() invariant from the phase spec.
-void ExpectBookInvariants(const mercury::OrderBook& book) {
-  std::size_t bid_orders = 0;
-  bool have_prev = false;
-  std::int64_t prev_ticks = 0;
-  book.for_each_bid_level([&](const mercury::PriceLevel& level) {
-    EXPECT_GT(level.order_count(), 0U) << "empty bid level";
-    if (have_prev) {
-      EXPECT_GT(prev_ticks, level.price().ticks()) << "bid levels not strictly descending";
-    }
-    prev_ticks = level.price().ticks();
-    have_prev = true;
-    for (const mercury::Order& order : level) {
-      EXPECT_GT(order.quantity().value(), 0) << "non-positive resting quantity";
-      EXPECT_TRUE(book.contains(order.id())) << "resting id not active: " << order.id().value();
-      ++bid_orders;
-    }
-  });
-
-  std::size_t ask_orders = 0;
-  have_prev = false;
-  book.for_each_ask_level([&](const mercury::PriceLevel& level) {
-    EXPECT_GT(level.order_count(), 0U) << "empty ask level";
-    if (have_prev) {
-      EXPECT_LT(prev_ticks, level.price().ticks()) << "ask levels not strictly ascending";
-    }
-    prev_ticks = level.price().ticks();
-    have_prev = true;
-    for (const mercury::Order& order : level) {
-      EXPECT_GT(order.quantity().value(), 0) << "non-positive resting quantity";
-      EXPECT_TRUE(book.contains(order.id())) << "resting id not active: " << order.id().value();
-      ++ask_orders;
-    }
-  });
-
-  EXPECT_EQ(bid_orders, book.bid_order_count());
-  EXPECT_EQ(ask_orders, book.ask_order_count());
-  EXPECT_EQ(bid_orders + ask_orders, book.order_count());
-
-  if (book.best_bid().has_value() && book.best_ask().has_value()) {
-    EXPECT_LT(book.best_bid(), book.best_ask()) << "book left crossed or locked after matching";
-  }
-}
-
-mercury::MatchingEngine fresh() {
-  return mercury::MatchingEngine{mercury::InstrumentId{kInstrument}};
-}
+using namespace mercury::test_support;
 
 // ---------------------------------------------------------------------------
 // A. Empty book / non-crossing
