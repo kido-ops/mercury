@@ -28,6 +28,7 @@ add_executable(
   invariant_test.cpp
   sequence_test.cpp
   generated_test.cpp
+  order_location_index_test.cpp
   support/book_testing.cpp
   support/reference_engine.cpp)
 

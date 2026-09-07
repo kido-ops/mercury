@@ -3,55 +3,46 @@
 #include <cassert>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace mercury {
-
-namespace {
-
-/// Place an order into one side's level map. Creates the level if this is the
-/// first order at that price. Strong exception guarantee: if append() throws
-/// (only std::bad_alloc is possible), a level that was created solely for this
-/// order is removed again, so the side is left exactly as it was found.
-///
-/// A small file-local template rather than duplicated code: the two sides
-/// differ only in their comparator, and the rollback logic is worth keeping
-/// single-sourced for correctness.
-template <typename LevelMap> void insert_into_side(LevelMap& side, const Order& order) {
-  const auto [level_it, level_created] = side.try_emplace(order.price(), order.price());
-  try {
-    level_it->second.append(order);
-  } catch (...) {
-    if (level_created) {
-      side.erase(level_it);
-    }
-    throw;
-  }
-}
-
-} // namespace
 
 void OrderBook::add_order(const Order& order) {
   if (order.instrument() != instrument_) {
     throw std::invalid_argument{"OrderBook::add_order: order is for a different instrument"};
   }
-  if (active_ids_.contains(order.id())) {
+  if (locations_.contains(order.id())) {
     throw std::invalid_argument{"OrderBook::add_order: OrderId is already active in this book"};
   }
 
-  // Reserve the id first. std::set::insert has the strong guarantee, so if it
-  // throws the book is untouched. If a later step throws, undo this one.
-  const auto id_it = active_ids_.insert(order.id()).first;
+  if (order.side() == Side::Buy) {
+    insert_into_side(bids_, order);
+    ++bid_order_count_;
+  } else {
+    insert_into_side(asks_, order);
+    ++ask_order_count_;
+  }
+}
 
+template <typename LevelMap> void OrderBook::insert_into_side(LevelMap& side, const Order& order) {
+  const auto [level_it, level_created] = side.try_emplace(order.price(), order.price());
+  PriceLevel& level = level_it->second;
+
+  // Track whether append() succeeded so the catch block knows whether there is
+  // a list node to roll back, in addition to a possibly-just-created level.
+  std::optional<PriceLevel::iterator> appended_at;
   try {
-    if (order.side() == Side::Buy) {
-      insert_into_side(bids_, order);
-      ++bid_order_count_;
-    } else {
-      insert_into_side(asks_, order);
-      ++ask_order_count_;
-    }
+    appended_at = level.append(order);
+    locations_.emplace(
+        order.id(),
+        OrderLocation{.side = order.side(), .price = order.price(), .it = *appended_at});
   } catch (...) {
-    active_ids_.erase(id_it);
+    if (appended_at.has_value()) {
+      level.remove_at(*appended_at);
+    }
+    if (level_created) {
+      side.erase(level_it);
+    }
     throw;
   }
 }
@@ -68,6 +59,22 @@ std::optional<Price> OrderBook::best_ask() const noexcept {
     return std::nullopt;
   }
   return asks_.begin()->first;
+}
+
+std::optional<std::pair<Price, const PriceLevel*>> OrderBook::best_bid_level() const noexcept {
+  if (bids_.empty()) {
+    return std::nullopt;
+  }
+  const auto it = bids_.begin();
+  return std::make_pair(it->first, &it->second);
+}
+
+std::optional<std::pair<Price, const PriceLevel*>> OrderBook::best_ask_level() const noexcept {
+  if (asks_.empty()) {
+    return std::nullopt;
+  }
+  const auto it = asks_.begin();
+  return std::make_pair(it->first, &it->second);
 }
 
 const PriceLevel* OrderBook::bid_level(Price price) const noexcept {
@@ -95,7 +102,7 @@ void OrderBook::consume_front_impl(LevelMap& side, std::size_t& side_order_count
   if (quantity == available) {
     const OrderId maker_id = level.front().id();
     level.remove_front();
-    active_ids_.erase(maker_id);
+    locations_.erase(maker_id);
     --side_order_count;
     if (level.empty()) {
       side.erase(it);
@@ -114,86 +121,61 @@ void OrderBook::consume_front(Side side, Price price, Quantity::value_type quant
 }
 
 template <typename LevelMap>
-std::optional<Order> OrderBook::scan_remove_impl(LevelMap& side, std::size_t& side_order_count,
-                                                 OrderId id) {
-  for (auto it = side.begin(); it != side.end(); ++it) {
-    PriceLevel& level = it->second;
+void OrderBook::remove_from_side(LevelMap& side, std::size_t& side_order_count,
+                                 const OrderLocation& loc) {
+  const auto level_it = side.find(loc.price);
+  assert(level_it != side.end() && "remove_from_side: no level at the indexed price");
+  PriceLevel& level = level_it->second;
 
-    std::optional<Order> found;
-    for (const Order& order : level) {
-      if (order.id() == id) {
-        found = order;
-        break;
-      }
-    }
-    if (!found.has_value()) {
-      continue;
-    }
-
-    [[maybe_unused]] const bool erased = level.remove(id);
-    assert(erased && "scan_remove_impl: level lost the id between find and remove");
-    --side_order_count;
-    if (level.empty()) {
-      side.erase(it);
-    }
-    return found;
+  level.remove_at(loc.it);
+  --side_order_count;
+  if (level.empty()) {
+    side.erase(level_it);
   }
-  return std::nullopt;
 }
 
-template <typename LevelMap>
-bool OrderBook::scan_reduce_impl(LevelMap& side, OrderId id, Quantity::value_type new_quantity) {
-  for (auto& entry : side) {
-    if (entry.second.reduce(id, new_quantity)) {
-      return true;
-    }
+PriceLevel* OrderBook::level_for(const OrderLocation& loc) noexcept {
+  if (loc.side == Side::Buy) {
+    const auto it = bids_.find(loc.price);
+    return it == bids_.end() ? nullptr : &it->second;
   }
-  return false;
+  const auto it = asks_.find(loc.price);
+  return it == asks_.end() ? nullptr : &it->second;
 }
 
 std::optional<Order> OrderBook::find_resting(OrderId id) const noexcept {
-  if (!active_ids_.contains(id)) {
+  const auto it = locations_.find(id);
+  if (it == locations_.end()) {
     return std::nullopt;
   }
-  for (const auto& entry : bids_) {
-    for (const Order& order : entry.second) {
-      if (order.id() == id) {
-        return order;
-      }
-    }
-  }
-  for (const auto& entry : asks_) {
-    for (const Order& order : entry.second) {
-      if (order.id() == id) {
-        return order;
-      }
-    }
-  }
-  return std::nullopt;
+  return *it->second.it;
 }
 
 std::optional<Order> OrderBook::remove_resting(OrderId id) noexcept {
-  if (!active_ids_.contains(id)) {
+  const auto loc_it = locations_.find(id);
+  if (loc_it == locations_.end()) {
     return std::nullopt;
   }
 
-  std::optional<Order> removed = scan_remove_impl(bids_, bid_order_count_, id);
-  if (!removed.has_value()) {
-    removed = scan_remove_impl(asks_, ask_order_count_, id);
+  const OrderLocation loc = loc_it->second; // copy: erasing the map entry below
+  const Order removed = *loc.it;            // must not dangle a reference into it
+
+  if (loc.side == Side::Buy) {
+    remove_from_side(bids_, bid_order_count_, loc);
+  } else {
+    remove_from_side(asks_, ask_order_count_, loc);
   }
-  if (removed.has_value()) {
-    active_ids_.erase(id);
-  }
+  locations_.erase(loc_it);
   return removed;
 }
 
 void OrderBook::reduce_resting(OrderId id, Quantity::value_type new_quantity) {
-  assert(active_ids_.contains(id) && "reduce_resting: id is not active");
-  if (scan_reduce_impl(bids_, id, new_quantity)) {
-    return;
-  }
-  [[maybe_unused]] const bool reduced = scan_reduce_impl(asks_, id, new_quantity);
-  assert(reduced && "reduce_resting: id is active but not resting on either side");
+  const auto loc_it = locations_.find(id);
+  assert(loc_it != locations_.end() && "reduce_resting: id is not active");
+  const OrderLocation& loc = loc_it->second;
+
+  assert(level_for(loc) != nullptr && "reduce_resting: indexed price has no level");
+  PriceLevel::reduce_at(loc.it, new_quantity);
 }
 
 } // namespace mercury

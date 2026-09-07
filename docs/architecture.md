@@ -2,7 +2,7 @@
 
 ## Status
 
-Phase 2B. This document records the *intended* long-term shape of Mercury.
+Phase 2C. This document records the *intended* long-term shape of Mercury.
 Almost everything below is future work and is marked as such.
 
 Implemented so far:
@@ -108,6 +108,29 @@ Implemented so far:
   `Cancel_Early`'s cause remains open. See
   `docs/decisions/0008-profiling-findings.md` for the full methodology,
   per-target findings, and ranked Phase 2C candidates.
+- **Phase 2C** replaced `OrderBook`'s O(N) by-id lookup with an
+  `OrderId -> {Side, Price, iterator}` location index (`locations_`, which
+  also absorbed Phase 1D's `active_ids_`), and changed `PriceLevel`'s FIFO
+  storage from `std::deque<Order>` to `std::list<Order>` — the property this
+  phase needed was a per-order handle that survives an interior cancel
+  anywhere else in the same level, which `std::deque` cannot offer (an
+  interior `erase` invalidates every other iterator and reference in that
+  deque) but `std::list` does (`erase(it)` invalidates only `it`).
+  `find_resting`/`remove_resting`/`reduce_resting` are now O(log N) with no
+  linear scan in any case, down from up to three scan-equivalent passes
+  (Phase 2B's H1/H2). This is a measured, explicit trade-off, not an
+  across-the-board win: cancel/replace at depth 10,000 improved 20.9x–72.8x,
+  while `Rest_SamePrice` and `Sweep` regressed materially (34–51%) from
+  `std::list`'s per-node allocation replacing `std::deque`'s amortized
+  chunked storage, and the larger `MixedWorkload` cases improved overall
+  (cancel/replace-heavy relative to the adversarial all-singleton-levels
+  sweep). Public API of `OrderBook`/`MatchingEngine`/`Execution` is
+  unchanged. See `docs/decisions/0009-order-location-index.md` for the full
+  design comparison (including why a `{Side, Price}`-only index was
+  rejected: the Phase 2A/2B cancel/replace fixtures use one single deep
+  price level, so that design would retain the O(K) within-level scan and
+  not address the measured bottleneck), the complete before/after benchmark
+  table, and known limitations.
 
 There is still no market orders, time-in-force, event stream, or I/O.
 

@@ -5,13 +5,24 @@
 #include <functional>
 #include <map>
 #include <optional>
-#include <set>
+#include <utility>
 
 #include "mercury/order.hpp"
 #include "mercury/price_level.hpp"
 #include "mercury/types.hpp"
 
 namespace mercury {
+
+class OrderBook;
+
+// Forward-declared so OrderBook can grant it friendship below. Defined only in
+// test code (backend/tests/support/book_testing.hpp); production code never
+// calls it. This is the "friend/test helper" seam Phase 2C uses to check the
+// location index against the resting book without putting index internals in
+// the public API - see docs/decisions/0009-order-location-index.md.
+namespace test_support {
+void assert_index_consistent(const OrderBook& book);
+} // namespace test_support
 
 /// A single-instrument limit order book: the resting bids and asks for one
 /// InstrumentId, grouped into price levels and kept in price-time priority.
@@ -40,7 +51,7 @@ namespace mercury {
 ///
 /// add_order() stays public as the low-level resting operation. Every other
 /// mutation is private and reachable only by MatchingEngine (declared
-/// `friend`), so an arbitrary consumer cannot desynchronise the active-id set
+/// `friend`), so an arbitrary consumer cannot desynchronise the location index
 /// or the order counts:
 ///   * consume_front() removes/reduces filled liquidity at the front of a
 ///     level (Phase 1C matching);
@@ -50,9 +61,13 @@ namespace mercury {
 /// The public order-management surface is MatchingEngine::process / cancel /
 /// replace; because replace routes removals and re-matching back through the
 /// engine's matching path, a book the engine manages is never left crossed.
-/// These by-id operations do a linear scan - the honest baseline; Phase 2 may
-/// add a location index if benchmarks justify it. See
-/// docs/decisions/0005-cancel-replace.md.
+///
+/// Phase 1D's by-id operations did a linear scan (docs/decisions/0005-cancel-replace.md);
+/// Phase 2A/2B measured and profiled that scan (docs/decisions/0007,
+/// 0008-profiling-findings.md) and Phase 2C replaced it with an
+/// OrderId -> {Side, Price, stable-handle} index (`locations_`, below), so
+/// find_resting/remove_resting/reduce_resting are now O(log N) with no scan.
+/// See docs/decisions/0009-order-location-index.md.
 class OrderBook {
 public:
   explicit OrderBook(InstrumentId instrument) noexcept : instrument_{instrument} {}
@@ -68,8 +83,8 @@ public:
   /// non-throwing.
   void add_order(const Order& order);
 
-  [[nodiscard]] bool empty() const noexcept { return active_ids_.empty(); }
-  [[nodiscard]] std::size_t order_count() const noexcept { return active_ids_.size(); }
+  [[nodiscard]] bool empty() const noexcept { return locations_.empty(); }
+  [[nodiscard]] std::size_t order_count() const noexcept { return locations_.size(); }
   [[nodiscard]] std::size_t bid_order_count() const noexcept { return bid_order_count_; }
   [[nodiscard]] std::size_t ask_order_count() const noexcept { return ask_order_count_; }
   [[nodiscard]] std::size_t bid_level_count() const noexcept { return bids_.size(); }
@@ -104,10 +119,11 @@ public:
   }
 
   /// Whether an OrderId is currently resting anywhere in this book.
-  [[nodiscard]] bool contains(OrderId id) const noexcept { return active_ids_.contains(id); }
+  [[nodiscard]] bool contains(OrderId id) const noexcept { return locations_.contains(id); }
 
 private:
   friend class MatchingEngine;
+  friend void test_support::assert_index_consistent(const OrderBook&);
 
   /// Consume `quantity` from the front (highest time-priority) resting order of
   /// the level at (side, price). The MatchingEngine calls this as it fills an
@@ -115,36 +131,47 @@ private:
   /// level on `side`.
   ///
   /// If `quantity` equals the front order's quantity that order is fully
-  /// removed: its OrderId leaves active tracking, the side's order count drops
-  /// by one, and the price level is erased once it becomes empty. Otherwise the
-  /// front order's quantity is reduced in place, keeping its FIFO position;
-  /// counts and active-id tracking are unchanged.
+  /// removed: its OrderId leaves the location index, the side's order count
+  /// drops by one, and the price level is erased once it becomes empty.
+  /// Otherwise the front order's quantity is reduced in place, keeping its
+  /// FIFO position; counts and the index are unchanged (the order keeps the
+  /// same node, so its indexed iterator stays valid).
   ///
   /// Precondition: a level exists at `price` on `side` and
   /// 0 < quantity <= that level's front order quantity. Under a valid
   /// precondition it does not throw and does not allocate.
   void consume_front(Side side, Price price, Quantity::value_type quantity);
 
+  /// Best level on a side in one lookup: `best_ask()` followed by
+  /// `ask_level(price)` (or the bid equivalents) are the same std::map key
+  /// looked up twice (docs/decisions/0008-profiling-findings.md, finding 3).
+  /// MatchingEngine's sweep loop uses these instead. std::nullopt when the
+  /// side is empty.
+  [[nodiscard]] std::optional<std::pair<Price, const PriceLevel*>> best_bid_level() const noexcept;
+  [[nodiscard]] std::optional<std::pair<Price, const PriceLevel*>> best_ask_level() const noexcept;
+
   /// Peek at the resting order with `id`, returning a copy (never a pointer
   /// into a level, which a later mutation could dangle), or std::nullopt if no
-  /// such order is resting. O(log N) fast-negative via active_ids_, else an
-  /// O(N) scan. Used by replace() to read an order's side / price / quantity
-  /// before deciding between the in-slot fast path and the remove-then-rematch
+  /// such order is resting. O(log N): one lookup in the location index, no
+  /// scan. Used by replace() to read an order's side / price / quantity before
+  /// deciding between the in-slot fast path and the remove-then-rematch
   /// general path.
   [[nodiscard]] std::optional<Order> find_resting(OrderId id) const noexcept;
 
   /// Remove the resting order with `id` from wherever it sits: erase it from its
-  /// level's queue, drop `id` from active tracking, decrement that side's order
-  /// count, and erase the level if it became empty. Returns the removed order,
-  /// or std::nullopt if `id` was not resting. noexcept and fully atomic - it
-  /// either removes the order or changes nothing. Backs MatchingEngine::cancel
-  /// and the replace() general path.
+  /// level's queue, drop `id` from the location index, decrement that side's
+  /// order count, and erase the level if it became empty. Returns the removed
+  /// order, or std::nullopt if `id` was not resting. noexcept and fully atomic -
+  /// it either removes the order or changes nothing. O(log N): one index
+  /// lookup, one level lookup (to check emptiness / possibly erase it), no
+  /// scan. Backs MatchingEngine::cancel and the replace() general path.
   std::optional<Order> remove_resting(OrderId id) noexcept;
 
   /// Shrink the resting order with `id` to `new_quantity` in its current queue
-  /// slot, so it keeps its FIFO position; counts and active-id tracking are
-  /// unchanged. This is replace()'s same-price downsize fast path.
-  /// Precondition: `id` is resting and 0 < new_quantity < its current quantity.
+  /// slot, so it keeps its FIFO position; counts and the location index are
+  /// unchanged (same node). This is replace()'s same-price downsize fast path.
+  /// O(log N): one index lookup, no scan. Precondition: `id` is resting and
+  /// 0 < new_quantity < its current quantity.
   void reduce_resting(OrderId id, Quantity::value_type new_quantity);
 
   InstrumentId instrument_;
@@ -157,13 +184,21 @@ private:
   std::map<Price, PriceLevel, std::greater<>> bids_; // highest price first
   std::map<Price, PriceLevel, std::less<>> asks_;    // lowest price first
 
-  // Membership set for duplicate-OrderId rejection and a fast negative answer
-  // for the by-id lookups. It holds ids only, not locations: in Phase 1D
-  // cancel/replace still find an order by scanning the levels. Growing this
-  // into an OrderId -> location index is a Phase 2 option, to be justified by a
-  // benchmark rather than assumed. std::set reuses the total order OrderId
-  // already defines, so it needs no std::hash specialisation.
-  std::set<OrderId> active_ids_;
+  // Where a resting order actually sits: which side/price it's at (to find or
+  // erase its level) and a handle straight to its node (to act on it with no
+  // scan). `it` is a PriceLevel::iterator - valid for as long as this order
+  // rests, unaffected by any other insertion/erasure anywhere in the book,
+  // because the level's storage is now std::list (see price_level.hpp). This
+  // struct also replaces Phase 1D's active_ids_ membership set: `locations_`
+  // is both the duplicate-id/contains() check and the location index, one
+  // source of truth instead of two. See
+  // docs/decisions/0009-order-location-index.md.
+  struct OrderLocation {
+    Side side;
+    Price price;
+    PriceLevel::iterator it;
+  };
+  std::map<OrderId, OrderLocation> locations_;
 
   std::size_t bid_order_count_ = 0;
   std::size_t ask_order_count_ = 0;
@@ -174,16 +209,23 @@ private:
   void consume_front_impl(LevelMap& side, std::size_t& side_order_count, Price price,
                           Quantity::value_type quantity);
 
-  // Per-side scan helpers for the by-id operations, mirroring
-  // consume_front_impl. Defined and instantiated for both sides in
-  // order_book.cpp. scan_remove_impl erases the matching order, fixes the side
-  // count, and drops an emptied level, returning the removed order.
-  // scan_reduce_impl shrinks the matching order in place. Both return whether
-  // this side held `id`.
+  // Shared body of add_order() for whichever side map applies: creates the
+  // level if needed, appends, and indexes the result, rolling back on
+  // exception so the book is left exactly as found. Defined (and instantiated
+  // for both sides) in order_book.cpp.
+  template <typename LevelMap> void insert_into_side(LevelMap& side, const Order& order);
+
+  // Shared body of remove_resting() for whichever side map applies: erases the
+  // node at `loc.it` via the level found at `loc.price`, fixes the side count,
+  // and drops an emptied level. Defined (and instantiated for both sides) in
+  // order_book.cpp. Does not touch locations_ - the caller erases the index
+  // entry once this returns.
   template <typename LevelMap>
-  std::optional<Order> scan_remove_impl(LevelMap& side, std::size_t& side_order_count, OrderId id);
-  template <typename LevelMap>
-  bool scan_reduce_impl(LevelMap& side, OrderId id, Quantity::value_type new_quantity);
+  void remove_from_side(LevelMap& side, std::size_t& side_order_count, const OrderLocation& loc);
+
+  // Mutable PriceLevel* for a location's (side, price), or nullptr - used by
+  // reduce_resting() to reach the level that owns `loc.it`. O(log #levels).
+  [[nodiscard]] PriceLevel* level_for(const OrderLocation& loc) noexcept;
 };
 
 } // namespace mercury

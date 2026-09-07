@@ -104,20 +104,33 @@ per-target amplification design, gprof commands, and findings.
 
 ## Phase 2C before/after targets
 
-These are the benchmarks Phase 2C's data-structure changes are expected to
-move, and that should be re-run (same machine, same command) as the before/after
-evidence for any such change:
+Phase 2C (`docs/decisions/0009-order-location-index.md`) replaced the O(N)
+cancel/replace scan with an `OrderId -> {Side, Price, iterator}` index, which
+required changing `PriceLevel`'s FIFO storage from `std::deque<Order>` to
+`std::list<Order>`. This was **not** an across-the-board win — re-running
+this exact benchmark list (same machine, same command, 5 repetitions,
+aggregates only) before and after is what surfaced that, and it's the
+methodology any future data-structure change here should repeat:
 
-- `BM_Cancel_Middle`, `BM_Cancel_Late` — the direct evidence for the O(N)
-  cancel scan; a location index (or similar) should flatten these.
-- `BM_Replace_Upsize`, `BM_Replace_MoveNonCrossing`, `BM_Replace_MoveCrossing`
-  — inherit the same O(N) lookup.
-- `BM_Process_Rest_NewLevel` — if the price-level map is replaced, this is
-  where a shape change would show.
-- `BM_Process_Sweep` — sensitive to the FIFO container choice at scale.
+- `BM_Cancel_Middle`, `BM_Cancel_Late`, `BM_Replace_Upsize`,
+  `BM_Replace_MoveNonCrossing`, `BM_Replace_MoveCrossing`,
+  `BM_Replace_Downsize` — the direct target. Improved 20.9x–72.8x at depth
+  10,000.
+- `BM_Process_Rest_SamePrice`, `BM_Process_Sweep` — regressed materially
+  (34% and 34–51% respectively) from `std::list`'s per-node
+  allocation/deallocation replacing `std::deque`'s amortized chunked
+  storage. This is the reason Phase 2C's ADR frames the change as an
+  explicit trade-off rather than a pure improvement.
+- `BM_Process_PartialMaker` — a smaller but measurable regression (+22%,
+  ~15 ns) not attributable to run-to-run noise on its own.
 - `BM_MixedWorkload` — the closest thing here to an end-to-end throughput
-  number; a regression here despite improvements elsewhere is a signal worth
-  investigating before calling a Phase 2C change a net win.
+  number, and the one place the net effect reads positive at the two larger
+  sizes (−15% to −19%): a realistic mixed script is cancel/replace-heavy
+  relative to the adversarial all-singleton-levels `Sweep` fixture.
+
+See ADR 0009 for the full before/after table (all 19 benchmarks, with noise
+context) and `bench-results/before.json`/`after.json` for the raw Google
+Benchmark output both numbers were read from.
 
 ## Caveats
 

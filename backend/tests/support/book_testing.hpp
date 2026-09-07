@@ -7,9 +7,14 @@
 // friending, no container internals.
 //
 //   * fixtures          - make/buy/sell/ex, level_pairs, describe, fresh, ...
+//   * assert_index_consistent(book)
+//         Phase 2C: checks OrderBook's private location index against the
+//         resting book in both directions. A friend of OrderBook (forward-
+//         declared in order_book.hpp); called from ExpectBookInvariants
+//         below, so every call site gets it for free.
 //   * ExpectBookInvariants(book)
 //         the canonical structural invariants that must hold after every
-//         successful engine operation.
+//         successful engine operation. Includes assert_index_consistent().
 //   * ExpectExecutionInvariants(executions, incoming, book_after)
 //         only the properties derivable from the returned vector, the submitted
 //         order, and the post-op book. It makes NO claim about pre-op maker
@@ -214,8 +219,77 @@ inline BookSnapshot snapshot_book(const OrderBook& book) {
 }
 
 // ---------------------------------------------------------------------------
+// assert_index_consistent: Phase 2C location-index invariant
+// (docs/decisions/0009-order-location-index.md). The friend named in
+// order_book.hpp's forward declaration, so it alone may reach OrderBook's
+// private bids_/asks_/locations_ - no index internals are exposed publicly
+// just for this check. Folded into ExpectBookInvariants below so every
+// existing call site across the suite gets this check for free.
+//
+// Two directions, because either alone misses failure modes the other
+// catches:
+//   1. index -> book: every locations_ entry names a real level at the right
+//      price, and the node it points at really is that id, at that
+//      side/price.
+//   2. book -> index: every order actually resting in a level (found by
+//      walking the level, not the index) has a matching locations_ entry
+//      whose iterator is pointer-identical to the node just visited - not
+//      merely an entry with the same id pointing somewhere else. Also totals
+//      resting orders so a stale extra locations_ entry (removed from the
+//      book but left in the index) is caught even though direction 1
+//      wouldn't see it.
+// ---------------------------------------------------------------------------
+
+inline void assert_index_consistent(const OrderBook& book) {
+  // bids_/asks_ are different std::map instantiations (different
+  // comparators), so this can't be a single ternary - each branch must find
+  // its level in its own map type.
+  const auto check_location = [&](OrderId id, const OrderBook::OrderLocation& loc, bool found) {
+    ASSERT_TRUE(found) << "locations_[" << id.value() << "] names a price with no level";
+
+    const Order& indexed = *loc.it;
+    EXPECT_EQ(indexed.id(), id) << "locations_[" << id.value()
+                                << "]'s handle points at a different order";
+    EXPECT_EQ(indexed.price(), loc.price)
+        << "locations_[" << id.value() << "]'s price disagrees with the order's actual price";
+    EXPECT_EQ(indexed.side(), loc.side)
+        << "locations_[" << id.value() << "]'s side disagrees with the order's actual side";
+  };
+  for (const auto& [id, loc] : book.locations_) {
+    if (loc.side == Side::Buy) {
+      check_location(id, loc, book.bids_.contains(loc.price));
+    } else {
+      check_location(id, loc, book.asks_.contains(loc.price));
+    }
+  }
+
+  std::size_t resting = 0;
+  const auto check_side = [&](const auto& side_map, Side expect_side) {
+    for (const auto& [price, level] : side_map) {
+      for (auto it = level.begin(); it != level.end(); ++it) {
+        ++resting;
+        const auto loc_it = book.locations_.find(it->id());
+        ASSERT_NE(loc_it, book.locations_.end())
+            << "resting order " << it->id().value() << " has no locations_ entry";
+        EXPECT_EQ(loc_it->second.side, expect_side);
+        EXPECT_EQ(loc_it->second.price, price);
+        EXPECT_TRUE(loc_it->second.it == it)
+            << "locations_[" << it->id().value() << "]'s handle does not point at its actual node";
+      }
+    }
+  };
+  check_side(book.bids_, Side::Buy);
+  check_side(book.asks_, Side::Sell);
+
+  EXPECT_EQ(resting, book.locations_.size())
+      << "locations_ has stale entries with no corresponding resting order";
+}
+
+// ---------------------------------------------------------------------------
 // ExpectBookInvariants: the canonical structural invariants (plan §3A).
 // Purely additive relative to the Phase 1C/1D helper it replaces.
+// Phase 2C added the assert_index_consistent() call: every call site across
+// the suite now also checks the location index for free.
 // ---------------------------------------------------------------------------
 
 namespace detail {
@@ -273,6 +347,8 @@ void check_side(const OrderBook& book, InstrumentId instrument, Side expect_side
 } // namespace detail
 
 inline void ExpectBookInvariants(const OrderBook& book) {
+  assert_index_consistent(book);
+
   const InstrumentId instrument = book.instrument();
   std::vector<OrderId> resting_ids;
 
