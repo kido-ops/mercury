@@ -16,6 +16,6 @@ Checks: >
   -readability-braces-around-statements
 
 WarningsAsErrors: ''
-HeaderFilterRegex: '.*/(backend/include/mercury|backend/src)/.*'
+HeaderFilterRegex: '.*/(backend/include/mercury|backend/src|backend/gateway/include/mercury/gateway|backend/gateway/src)/.*'
 FormatStyle: file
 ...

@@ -35,3 +35,11 @@ endif()
 if(MERCURY_BUILD_BENCHMARKS)
   add_subdirectory(benchmarks)
 endif()
+
+# Phase 3A: the TCP order-entry gateway (mercury_order_entry + mercury_gateway +
+# mercury_server). Added after tests/ so its own test target can reuse the
+# GoogleTest targets that backend/tests fetches. mercury_core gains no
+# dependency; see docs/decisions/0010-tcp-order-entry-gateway.md.
+if(MERCURY_BUILD_GATEWAY)
+  add_subdirectory(gateway)
+endif()

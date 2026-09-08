@@ -41,6 +41,7 @@ endif()
 # ---------------------------------------------------------------------------
 option(MERCURY_BUILD_TESTS "Build Mercury unit tests" ON)
 option(MERCURY_BUILD_BENCHMARKS "Build Mercury benchmarks" ON)
+option(MERCURY_BUILD_GATEWAY "Build the Phase 3A TCP order-entry gateway and server" ON)
 option(MERCURY_ENABLE_ASAN "Build with AddressSanitizer" OFF)
 option(MERCURY_ENABLE_UBSAN "Build with UndefinedBehaviorSanitizer" OFF)
 option(MERCURY_ENABLE_PROFILING "Build with gprof (-pg) instrumentation, including mercury_core" OFF)

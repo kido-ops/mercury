@@ -2,7 +2,7 @@
 
 ## Status
 
-Phase 2C. This document records the *intended* long-term shape of Mercury.
+Phase 3A. This document records the *intended* long-term shape of Mercury.
 Almost everything below is future work and is marked as such.
 
 Implemented so far:
@@ -132,15 +132,42 @@ Implemented so far:
   not address the measured bottleneck), the complete before/after benchmark
   table, and known limitations.
 
-There is still no market orders, time-in-force, event stream, or I/O.
+- **Phase 3A** the TCP order-entry gateway: Mercury is now a network-accessible
+  service. Two new libraries sit above the engine, with the boundary enforced
+  by what each links, not by convention:
+  `mercury_order_entry` (`Command` / `Response` value types, a *temporary*
+  line-oriented text codec, and `OrderEntryService` — the only caller of
+  `MatchingEngine`) depends on `mercury::core` **only** and has no Asio/socket
+  dependency; `mercury_gateway` (`TcpServer` acceptor + per-connection
+  `Session`) adds standalone Asio (pinned `asio-1-38-2`, fetched like
+  GoogleTest/Benchmark, attached only to the networking targets — **not**
+  Boost.Asio, see ADR 0010). `mercury_server` wires one `MatchingEngine` to one
+  `TcpServer` on a **single-threaded `io_context`**, so matching stays
+  serialized across all clients. A `Session` is `shared_ptr`-owned by its own
+  outstanding async handlers; `TcpServer` keeps `weak_ptr`s and prunes them, so
+  the registry cannot grow without bound. Per-connection command buffering and
+  per-connection queued-response memory are both bounded (`ServerConfig`), and
+  the write path keeps at most one `async_write` outstanding per socket so
+  responses cannot interleave. Expected domain-invalid input becomes an
+  `ERR ...` line with the connection left open; `std::bad_alloc` and other
+  unexpected failures are not turned into client errors — they close that one
+  connection. `mercury_core` is unchanged. The text protocol is disposable:
+  Phase 3B swaps the codec and framing (two free functions plus one call site)
+  for the compact binary protocol without touching the transport, session,
+  ownership or application architecture. See
+  `docs/decisions/0010-tcp-order-entry-gateway.md` and
+  `backend/gateway/README.md`.
+
+There is still no market orders, time-in-force, event stream, market data, or
+persistence. Concurrency (worker pools, sharded books) is Phase 3C.
 
 ## Intended long-term layering
 
 ```
         frontend / dashboard            (future — Phase 6)
                 |
-        API / gateway                   (future — Phase 3)
-                |
+        API / gateway                   (Phase 3A — TCP order-entry gateway,
+                |                         temporary text protocol; 3B: binary)
         matching engine                 (future — Phase 1)
                 |
         in-memory order books           (future — Phase 1)
@@ -158,7 +185,11 @@ Dependencies point downward only. A lower layer never knows about a higher one.
   and market data. No business logic.
 - **API / gateway** — session handling, wire protocol encode/decode, admission
   control. Translates external messages into engine inputs and engine outputs
-  into external messages.
+  into external messages. *Partially implemented (Phase 3A):* a single-threaded
+  TCP order-entry gateway (`mercury_gateway`) over a temporary line-oriented
+  text protocol, with the protocol/adapter layer (`mercury_order_entry`) kept
+  free of any networking dependency. The compact binary protocol is Phase 3B;
+  concurrency is Phase 3C.
 - **matching engine** — the deterministic core. Consumes normalised commands,
   mutates order books, emits events. Pure computation over in-memory state.
 - **in-memory order books** — the data structures the engine operates on.
