@@ -7,33 +7,27 @@
 #include <variant>
 #include <vector>
 
-// Phase 3A response representation + text serializer. TEMPORARY - see
-// docs/decisions/0010-tcp-order-entry-gateway.md.
+#include "mercury/types.hpp"
+
+// Order-entry responses: a STRUCTURED value, not preformatted bytes.
 //
-// A Response is a STRUCTURED value, not preformatted bytes: Phase 3B adds a
-// binary serializer over these same structs. serialize_response() renders the
-// Phase-3A wire text. Every line ends with '\n'; FILL lines (if any) precede
-// the OK line for that command.
-//
-//   FILL <maker-id> <taker-id> <price> <qty>
-//   OK NEW     <id> RESTING <qty>
-//   OK NEW     <id> FILLED  <qty>
-//   OK NEW     <id> PARTIAL <filled> RESTING <rem>
-//   OK CANCEL  <id> CANCELLED
-//   OK CANCEL  <id> NOTFOUND
-//   OK REPLACE <id> NOTFOUND
-//   OK REPLACE <id> REPLACED RESTING <rem>
-//   OK REPLACE <id> REPLACED FILLED  <filled>
-//   OK REPLACE <id> REPLACED PARTIAL <filled> RESTING <rem>
-//   ERR <reason> [detail]
+// Wire-format-independent. OrderEntryService produces these; the Phase 3B
+// binary encoder (wire::encode_response) turns one into its frames -
+// zero or more EXECUTION frames then a terminal ACK, or a single business
+// REJECT for an ErrorResponse. See
+// docs/decisions/0011-binary-order-entry-protocol.md.
 
 namespace mercury::gateway {
 
+// One fill produced by the matching engine. `aggressor` is the taker's side; it
+// is a domain value carried through unchanged, and the binary EXECUTION frame
+// puts it on the wire.
 struct FillLine {
   std::uint64_t maker_id;
   std::uint64_t taker_id;
   std::int64_t price;
   std::int64_t quantity;
+  Side aggressor = Side::Buy;
 
   [[nodiscard]] bool operator==(const FillLine&) const noexcept = default;
 };
@@ -79,8 +73,6 @@ struct ErrorResponse {
 };
 
 using Response = std::variant<NewResponse, CancelResponse, ReplaceResponse, ErrorResponse>;
-
-[[nodiscard]] std::string serialize_response(const Response& response);
 
 } // namespace mercury::gateway
 

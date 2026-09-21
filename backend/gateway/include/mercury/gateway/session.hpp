@@ -12,6 +12,7 @@
 #include "mercury/gateway/asio.hpp"
 #include "mercury/gateway/order_entry_service.hpp"
 #include "mercury/gateway/server_config.hpp"
+#include "mercury/gateway/wire.hpp"
 
 namespace mercury::gateway {
 
@@ -29,9 +30,9 @@ namespace mercury::gateway {
 // completion before the next handler on any connection.
 //
 // Exception policy: no exception escapes a completion handler. Expected,
-// per-command domain errors become `ERR ...` lines and the connection stays
-// open. std::bad_alloc and anything else unexpected are logged and close the
-// connection - they are never turned into an ordinary client-input error.
+// per-command domain errors become a business REJECT frame and the connection
+// stays open. std::bad_alloc and anything else unexpected are logged and close
+// the connection - they are never turned into an ordinary client-input error.
 class Session : public std::enable_shared_from_this<Session> {
 public:
   Session(net::ip::tcp::socket socket, OrderEntryService& service, const ServerConfig& config,
@@ -55,7 +56,7 @@ private:
   void on_read(const std::error_code& ec, std::size_t n) noexcept;
   void on_write(const std::error_code& ec, std::size_t n) noexcept;
   void handle_input(std::size_t n); // may throw; on_read contains it
-  void process_line(const std::string& line);
+  void process_frame(const wire::InboundFrame& frame);
   void enqueue(std::string bytes);
   void begin_write();
   void close() noexcept;
@@ -66,7 +67,12 @@ private:
   const std::uint64_t id_;
 
   std::array<char, 4096> readbuf_{};
-  std::string inbuf_; // received-but-unframed bytes; bounded by config_.max_line_bytes
+  // Received-but-unframed bytes. extract_frames() drains every complete frame on
+  // each pass, so what stays here is at most one partial trailing frame -
+  // strictly less than wire::kMaxInboundFrameSize (37) once a well-formed header
+  // has been seen. Overall memory stays bounded by this, the fixed read buffer,
+  // the write-queue cap and the session cap.
+  std::string inbuf_;
   std::deque<std::string> write_queue_;
   std::size_t write_queue_bytes_ = 0;
   bool writing_ = false;

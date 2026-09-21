@@ -1,9 +1,9 @@
 # ---------------------------------------------------------------------------
-# Phase 3A: TCP order-entry gateway.
+# TCP order-entry gateway.
 #
 #   mercury_order_entry  application layer - Command / Response value types, the
-#                        throwaway Phase-3A text codec (parser + framing +
-#                        serializer) and the OrderEntryService adapter onto
+#                        Phase 3B compact binary codec (wire.*: framing, decode,
+#                        encode) and the OrderEntryService adapter onto
 #                        MatchingEngine. Depends on mercury::core ONLY. It has
 #                        no Asio / socket dependency and cannot acquire one:
 #                        that boundary is enforced here by what is linked.
@@ -14,7 +14,8 @@
 #
 #   mercury_server       the server executable.
 #
-# See docs/decisions/0010-tcp-order-entry-gateway.md.
+# See docs/decisions/0010-tcp-order-entry-gateway.md (Phase 3A architecture) and
+# docs/decisions/0011-binary-order-entry-protocol.md (Phase 3B wire format).
 # ---------------------------------------------------------------------------
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/asio.cmake)
 
@@ -24,9 +25,7 @@ add_library(mercury::order_entry ALIAS mercury_order_entry)
 
 target_sources(
   mercury_order_entry
-  PRIVATE src/command_parser.cpp
-          src/framing.cpp
-          src/response.cpp
+  PRIVATE src/wire.cpp
           src/order_entry_service.cpp)
 
 target_include_directories(

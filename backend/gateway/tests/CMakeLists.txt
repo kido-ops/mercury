@@ -1,19 +1,19 @@
-# Phase 3A gateway tests. A separate executable from mercury_core_tests so the
-# core test binary never links Asio. Registered into the same `ctest` run via
+# Gateway tests. A separate executable from mercury_core_tests so the core test
+# binary never links Asio. Registered into the same `ctest` run via
 # gtest_discover_tests.
 #
 # Layers:
-#   command_parser_test / framing_test / response_format_test  - pure, no Asio
-#   order_entry_service_test                                    - drives a real
-#       MatchingEngine through the adapter; no sockets
-#   server_loopback_test                                       - real Asio over
-#       an ephemeral loopback port; deterministic, no sleeps
+#   wire_test                  - byte-exact binary codec + framing; pure, no Asio.
+#                                Expected byte arrays are written by hand, never
+#                                produced by the encoder under test.
+#   order_entry_service_test   - drives a real MatchingEngine through the
+#                                adapter; no sockets
+#   server_loopback_test       - real Asio over an ephemeral loopback port;
+#                                deterministic, no sleeps
 
 add_executable(
   mercury_gateway_tests
-  command_parser_test.cpp
-  framing_test.cpp
-  response_format_test.cpp
+  wire_test.cpp
   order_entry_service_test.cpp
   server_loopback_test.cpp
   # Reused verbatim from the core suite for ExpectBookInvariants() /

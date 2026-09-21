@@ -17,7 +17,7 @@ Mercury is an educational electronic trading system focused on:
 
 ## Status
 
-**Phase 3A — TCP order-entry gateway.**
+**Phase 3B — compact binary order-entry protocol.**
 
 The matching core (`mercury_core`) is complete through Phase 2C: a
 price-time-priority limit order book and matching engine with cancellation,
@@ -25,14 +25,18 @@ modify/replace, an order-location index, an invariant/differential test suite,
 and a benchmark/profiling harness. It is a pure function of its inputs — no
 I/O, no clock, no global state.
 
-Phase 3A puts a **single-threaded TCP order-entry gateway** in front of it
-(`mercury_gateway` / `mercury_server`), over a deliberately small, temporary
-line-oriented text protocol. The protocol/adapter layer (`mercury_order_entry`)
-has no networking dependency; the engine is unchanged. See
-[`backend/gateway/README.md`](backend/gateway/README.md) and
-[`docs/decisions/0010-tcp-order-entry-gateway.md`](docs/decisions/0010-tcp-order-entry-gateway.md).
+Phase 3A put a **single-threaded TCP order-entry gateway** in front of it
+(`mercury_gateway` / `mercury_server`); Phase 3B replaced the temporary text
+command format with an explicit **length-prefixed binary protocol, version 1**
+(12-byte frame header, big-endian, `NEW` / `CANCEL` / `REPLACE` in,
+`EXECUTION` / `ACK` / `REJECT` out) and deleted the text codec. The
+protocol/adapter layer (`mercury_order_entry`) still has no networking
+dependency and the engine is unchanged. See
+[`backend/gateway/README.md`](backend/gateway/README.md),
+[`docs/decisions/0011-binary-order-entry-protocol.md`](docs/decisions/0011-binary-order-entry-protocol.md)
+and [`docs/decisions/0010-tcp-order-entry-gateway.md`](docs/decisions/0010-tcp-order-entry-gateway.md).
 
-Still absent: the compact binary protocol (Phase 3B), concurrency (Phase 3C),
+This completes the functional MVP. Still absent: concurrency (Phase 3C),
 market data, persistence, and any UI.
 
 ## Roadmap
@@ -42,7 +46,7 @@ market data, persistence, and any UI.
 | 0 | Project foundation and tooling |
 | 1 | Limit order book + matching engine |
 | 2 | Benchmarking and profiling |
-| 3 | Networking / binary protocol *(current: 3A TCP gateway)* |
+| 3 | Networking / binary protocol *(current: 3B binary protocol; 3A TCP gateway done)* |
 | 4 | Market data + simulator |
 | 5 | Persistence / recovery |
 | 6 | Frontend / dashboard |
@@ -113,30 +117,37 @@ cmake --build build
 The Phase 0 benchmark is a wiring smoke test only. Its numbers are not
 meaningful and must not be quoted.
 
-## Run the server (Phase 3A)
+## Run the server
 
 ```sh
 cmake --build build --target mercury_server
 ./build/backend/gateway/mercury_server --port 9001 --instrument 1
 ```
 
-In another shell, speak the temporary line protocol (one command per line):
+In another shell, drive it with the standard-library-only reference client
+(which encodes/decodes the v1 binary protocol independently of the C++ codec):
 
 ```sh
-printf 'NEW 1 BUY 10050 100\nNEW 2 SELL 10050 40\nCANCEL 1\n' | nc 127.0.0.1 9001
+python3 tools/mercury_client.py --port 9001 \
+    new 1 buy 10050 100  new 2 sell 10050 40  cancel 1
 ```
 
 ```
-OK NEW 1 RESTING 100
-FILL 1 2 10050 40
-OK NEW 2 FILLED 40
-OK CANCEL 1 NOTFOUND
+-> NEW      cid=1 (25 payload bytes)
+   <- ACK       cid=1 order=1 RESTED filled=0 resting=100
+-> NEW      cid=2 (25 payload bytes)
+   <- EXECUTION cid=2 maker=1 taker=2 price=10050 qty=40 aggressor=SELL
+   <- ACK       cid=2 order=2 FILLED filled=40 resting=0
+-> CANCEL   cid=3 (8 payload bytes)
+   <- ACK       cid=3 order=1 CANCELLED filled=0 resting=0
 ```
 
-`SIGINT` / `SIGTERM` shuts the server down cleanly. Flags and the full protocol
-are in [`backend/gateway/README.md`](backend/gateway/README.md). The gateway is
-built by default; pass `-DMERCURY_BUILD_GATEWAY=OFF` to skip it (and its Asio
-fetch).
+`SIGINT` / `SIGTERM` shuts the server down cleanly. Flags and the full
+byte-level protocol are in
+[`backend/gateway/README.md`](backend/gateway/README.md) and
+[`docs/decisions/0011-binary-order-entry-protocol.md`](docs/decisions/0011-binary-order-entry-protocol.md).
+The gateway is built by default; pass `-DMERCURY_BUILD_GATEWAY=OFF` to skip it
+(and its Asio fetch).
 
 ## Formatting and lint
 
@@ -160,9 +171,10 @@ scripts/lint.sh          # configures ./build if needed, then runs clang-tidy
 ## Layout
 
 ```
-backend/     mercury_core library, its tests and benchmarks
+backend/     mercury_core library, the gateway, tests and benchmarks
 docs/        architecture notes and decision records
 scripts/     developer convenience scripts
+tools/       standalone dev utilities (binary-protocol reference client)
 .github/     CI workflows
 ```
 

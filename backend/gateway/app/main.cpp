@@ -1,8 +1,9 @@
-// mercury_server - Phase 3A TCP order-entry gateway executable.
+// mercury_server - TCP order-entry gateway executable.
 //
 // Wires one MatchingEngine to one TcpServer over a single-threaded io_context
-// and speaks the temporary Phase-3A line protocol (see
-// docs/decisions/0010-tcp-order-entry-gateway.md and backend/gateway/README.md).
+// and speaks the Phase 3B compact binary order-entry protocol, version 1 (see
+// docs/decisions/0011-binary-order-entry-protocol.md and
+// backend/gateway/README.md).
 
 #include <charconv>
 #include <csignal>
@@ -27,14 +28,16 @@ using mercury::gateway::ServerConfig;
 
 void print_usage(const char* argv0) {
   std::fprintf(stderr,
-               "usage: %s [--port N] [--bind ADDR] [--instrument N] [--max-line N]\n"
+               "usage: %s [--port N] [--bind ADDR] [--instrument N]\n"
                "          [--max-queue N] [--max-sessions N] [--quiet]\n"
                "\n"
-               "Speaks the Phase 3A temporary line-oriented order-entry protocol:\n"
-               "  NEW <id> <BUY|SELL> <price> <qty>\n"
-               "  CANCEL <id>\n"
-               "  REPLACE <id> <price> <qty>\n"
-               "Responses: FILL / OK / ERR lines, each '\\n'-terminated.\n",
+               "Speaks the compact binary order-entry protocol, version 1:\n"
+               "  12-byte frame header (version u8, type u8, flags u16, payload_len u32,\n"
+               "  correlation_id u32; all big-endian), then a fixed payload.\n"
+               "  Requests : NEW 0x01 / CANCEL 0x02 / REPLACE 0x03\n"
+               "  Responses: EXECUTION 0x11 / ACK 0x12 / REJECT 0x13\n"
+               "See docs/decisions/0011-binary-order-entry-protocol.md and\n"
+               "tools/mercury_client.py.\n",
                argv0);
 }
 
@@ -69,11 +72,6 @@ bool parse_args(int argc, char** argv, ServerConfig& config) {
         return false;
       }
       config.instrument = static_cast<std::uint32_t>(value);
-    } else if (arg == "--max-line") {
-      if (!has_value || !parse_u64(argv[++i], value) || value < 16) {
-        return false;
-      }
-      config.max_line_bytes = static_cast<std::size_t>(value);
     } else if (arg == "--max-queue") {
       if (!has_value || !parse_u64(argv[++i], value) || value < 64) {
         return false;

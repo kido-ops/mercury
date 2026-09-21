@@ -252,7 +252,7 @@ TEST(OrderEntryServiceTest, SameScriptProducesIdenticalResponses) {
   for (const Command& command : script()) {
     const Response a = service_a.apply(command);
     const Response b = service_b.apply(command);
-    EXPECT_EQ(serialize_response(a), serialize_response(b));
+    EXPECT_TRUE(a == b); // Response's variant members are all == comparable
   }
   EXPECT_EQ(ts::describe(engine_a.book()), ts::describe(engine_b.book()));
 }

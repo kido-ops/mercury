@@ -1,14 +1,14 @@
 #include "mercury/gateway/session.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <new>
 #include <string>
 #include <utility>
 
-#include "mercury/gateway/command_parser.hpp"
-#include "mercury/gateway/framing.hpp"
 #include "mercury/gateway/response.hpp"
+#include "mercury/gateway/wire.hpp"
 
 namespace mercury::gateway {
 
@@ -95,30 +95,50 @@ void Session::on_read(const std::error_code& ec, std::size_t n) noexcept {
 
 void Session::handle_input(std::size_t n) {
   inbuf_.append(readbuf_.data(), n);
-  FramingResult framed = extract_lines(inbuf_, config_.max_line_bytes);
-  for (const std::string& line : framed.lines) {
-    process_line(line);
+
+  // extract_frames() drains every complete, header-valid frame (many may have
+  // arrived in one read) and leaves only a partial trailing frame in inbuf_.
+  wire::FrameExtraction framed = wire::extract_frames(inbuf_);
+
+  for (const wire::InboundFrame& frame : framed.frames) {
+    process_frame(frame);
+    if (close_after_flush_) {
+      // A malformed enum in this frame put the session on the close path; the
+      // remaining already-extracted frames are dropped and inbuf_ was cleared.
+      return;
+    }
   }
-  if (framed.status == FrameStatus::LineOverflow) {
-    enqueue(serialize_response(ErrorResponse{.reason = "line_too_long", .detail = {}}));
+
+  if (framed.error != wire::FrameError::None) {
+    // A structural protocol error: reject with the mapped reason, discard the
+    // rest of the (untrustworthy) stream, and close once the reject is flushed.
+    enqueue(wire::encode_protocol_reject(wire::to_reject_reason(framed.error),
+                                         /*order_id=*/0, framed.error_correlation_id));
     inbuf_.clear();
     close_after_flush_ = true;
   }
 }
 
-void Session::process_line(const std::string& line) {
-  ParseResult parsed = parse_command(line);
-  if (!parsed.ok()) {
-    const ParseError& error = parsed.error();
-    enqueue(serialize_response(ErrorResponse{.reason = std::string{parse_error_token(error.code)},
-                                             .detail = error.detail}));
+void Session::process_frame(const wire::InboundFrame& frame) {
+  const wire::DecodeResult decoded = wire::decode_payload(frame.msg_type, frame.payload);
+  if (!decoded.command.has_value()) {
+    // extract_frames already validated the type and exact payload size, so the
+    // only way decode fails is a malformed `side` enum. That is a protocol
+    // failure: reject and close conservatively rather than trust the rest of the
+    // stream.
+    enqueue(wire::encode_protocol_reject(wire::RejectReason::MalformedEnum,
+                                         /*order_id=*/0, frame.correlation_id));
+    inbuf_.clear();
+    close_after_flush_ = true;
     return;
   }
-  // apply() converts expected domain-invalid input to an ErrorResponse; an
-  // unexpected exception (e.g. std::bad_alloc mid-match) propagates and is
-  // caught by on_read as fatal to this connection - never as client input.
-  const Response response = service_.apply(parsed.command());
-  enqueue(serialize_response(response));
+
+  // apply() converts expected domain-invalid input to an ErrorResponse (encoded
+  // as a business REJECT); an unexpected exception (e.g. std::bad_alloc
+  // mid-match) propagates and is caught by on_read as fatal to this connection -
+  // never as client input.
+  const Response response = service_.apply(*decoded.command);
+  enqueue(wire::encode_response(response, frame.correlation_id));
 }
 
 void Session::enqueue(std::string bytes) {

@@ -1,15 +1,24 @@
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "mercury/gateway/server_config.hpp"
 #include "mercury/matching_engine.hpp"
+#include "mercury/order.hpp"
 #include "mercury/types.hpp"
+#include "support/binary_protocol.hpp"
 #include "support/blocking_client.hpp"
 #include "support/book_testing.hpp"
 #include "support/loopback_fixture.hpp"
 
 #include <gtest/gtest.h>
+
+// The real server over an ephemeral 127.0.0.1 port, speaking the v1 binary
+// protocol. Frames are built and parsed by support/binary_protocol.hpp, which
+// does not use the production codec, so these are genuine end-to-end checks.
+// Synchronisation is by blocking request/response round trips - no sleeps.
 
 namespace {
 
@@ -17,160 +26,341 @@ using mercury::InstrumentId;
 using mercury::MatchingEngine;
 using mercury::OrderId;
 using mercury::Price;
+using mercury::Quantity;
+using mercury::Side;
 using mercury::gateway::ServerConfig;
 using mercury::gateway::test_support::BlockingClient;
 using mercury::gateway::test_support::LoopbackServer;
+namespace proto = mercury::gateway::test_support::proto;
 namespace ts = mercury::test_support;
 
-// --- single connection --------------------------------------------------
+proto::ParsedFrame terminal_of(const std::vector<proto::ParsedFrame>& frames) {
+  EXPECT_FALSE(frames.empty());
+  return frames.back();
+}
 
-TEST(ServerLoopbackTest, SingleNewThatRests) {
+// --- basic request types --------------------------------------------------
+
+TEST(ServerLoopbackTest, BinaryNewThatRests) {
   LoopbackServer server;
   BlockingClient client{server.port()};
 
-  client.send("NEW 1 BUY 10050 100\n");
-  EXPECT_EQ(client.read_line(), "OK NEW 1 RESTING 100");
+  client.send_frame(proto::kTypeNew, 1001, proto::new_payload(1, 10050, 100, proto::kSideBuy));
+  const std::vector<proto::ParsedFrame> reply = client.read_exchange(1001);
+
+  ASSERT_EQ(reply.size(), 1U);
+  const proto::ParsedFrame& ack = reply.front();
+  EXPECT_EQ(ack.msg_type, proto::kTypeAck);
+  EXPECT_EQ(ack.correlation_id, 1001U);
+  EXPECT_EQ(ack.ack_order_id(), 1U);
+  EXPECT_EQ(ack.ack_status(), proto::kStatusRested);
+  EXPECT_EQ(ack.ack_filled_qty(), 0);
+  EXPECT_EQ(ack.ack_resting_qty(), 100);
 
   client.close();
   server.stop();
   EXPECT_TRUE(server.engine().book().contains(OrderId{1}));
 }
 
-TEST(ServerLoopbackTest, SequentialCommandsOnOneConnectionIncludingACross) {
+TEST(ServerLoopbackTest, CrossingNewProducesExecutionThenAck) {
   LoopbackServer server;
   BlockingClient client{server.port()};
 
-  client.send("NEW 1 SELL 100 10\n");
-  EXPECT_EQ(client.read_line(), "OK NEW 1 RESTING 10");
+  client.send_frame(proto::kTypeNew, 1, proto::new_payload(1, 100, 10, proto::kSideSell));
+  ASSERT_EQ(terminal_of(client.read_exchange(1)).ack_status(), proto::kStatusRested);
 
-  client.send("NEW 2 BUY 100 10\n");
-  EXPECT_EQ(client.read_line(), "FILL 1 2 100 10");
-  EXPECT_EQ(client.read_line(), "OK NEW 2 FILLED 10");
+  client.send_frame(proto::kTypeNew, 2, proto::new_payload(2, 100, 10, proto::kSideBuy));
+  const std::vector<proto::ParsedFrame> reply = client.read_exchange(2);
 
-  client.send("CANCEL 1\n");
-  EXPECT_EQ(client.read_line(), "OK CANCEL 1 NOTFOUND"); // 1 was fully filled
+  ASSERT_EQ(reply.size(), 2U);
+  const proto::ParsedFrame& exec = reply[0];
+  EXPECT_EQ(exec.msg_type, proto::kTypeExecution);
+  EXPECT_EQ(exec.correlation_id, 2U);
+  EXPECT_EQ(exec.exec_maker_id(), 1U);
+  EXPECT_EQ(exec.exec_taker_id(), 2U);
+  EXPECT_EQ(exec.exec_price(), 100);
+  EXPECT_EQ(exec.exec_quantity(), 10);
+  EXPECT_EQ(exec.exec_aggressor_side(), proto::kSideBuy);
+
+  const proto::ParsedFrame& ack = reply[1];
+  EXPECT_EQ(ack.msg_type, proto::kTypeAck);
+  EXPECT_EQ(ack.ack_status(), proto::kStatusFilled);
+  EXPECT_EQ(ack.ack_filled_qty(), 10);
+  EXPECT_EQ(ack.ack_resting_qty(), 0);
 
   server.stop();
   EXPECT_TRUE(server.engine().book().empty());
 }
 
-TEST(ServerLoopbackTest, ManyCommandsInOneWriteComeBackInOrder) {
+TEST(ServerLoopbackTest, CancelRestingAndCancelUnknown) {
+  LoopbackServer server;
+  BlockingClient client{server.port()};
+
+  client.send_frame(proto::kTypeNew, 1, proto::new_payload(7, 100, 10, proto::kSideBuy));
+  client.read_exchange(1);
+
+  client.send_frame(proto::kTypeCancel, 2, proto::cancel_payload(7));
+  const proto::ParsedFrame cancelled = terminal_of(client.read_exchange(2));
+  EXPECT_EQ(cancelled.msg_type, proto::kTypeAck);
+  EXPECT_EQ(cancelled.ack_status(), proto::kStatusCancelled);
+  EXPECT_EQ(cancelled.ack_order_id(), 7U);
+
+  client.send_frame(proto::kTypeCancel, 3, proto::cancel_payload(999));
+  const proto::ParsedFrame missing = terminal_of(client.read_exchange(3));
+  EXPECT_EQ(missing.msg_type, proto::kTypeAck); // NOT_FOUND is an ACK, not a REJECT
+  EXPECT_EQ(missing.ack_status(), proto::kStatusNotFound);
+
+  server.stop();
+  EXPECT_TRUE(server.engine().book().empty());
+}
+
+TEST(ServerLoopbackTest, ReplaceDownsizeAndReplaceUnknown) {
+  LoopbackServer server;
+  BlockingClient client{server.port()};
+
+  client.send_frame(proto::kTypeNew, 1, proto::new_payload(1, 100, 10, proto::kSideBuy));
+  client.read_exchange(1);
+
+  client.send_frame(proto::kTypeReplace, 2, proto::replace_payload(1, 100, 4));
+  const proto::ParsedFrame replaced = terminal_of(client.read_exchange(2));
+  EXPECT_EQ(replaced.msg_type, proto::kTypeAck);
+  EXPECT_EQ(replaced.ack_status(), proto::kStatusRested);
+  EXPECT_EQ(replaced.ack_resting_qty(), 4);
+
+  client.send_frame(proto::kTypeReplace, 3, proto::replace_payload(42, 100, 5));
+  const proto::ParsedFrame missing = terminal_of(client.read_exchange(3));
+  EXPECT_EQ(missing.msg_type, proto::kTypeAck);
+  EXPECT_EQ(missing.ack_status(), proto::kStatusNotFound);
+
+  server.stop();
+  ts::ExpectBookInvariants(server.engine().book());
+}
+
+TEST(ServerLoopbackTest, ReplacePriceMoveThatCrosses) {
+  LoopbackServer server;
+  BlockingClient client{server.port()};
+
+  client.send_frame(proto::kTypeNew, 1, proto::new_payload(1, 100, 10, proto::kSideSell));
+  client.read_exchange(1);
+  client.send_frame(proto::kTypeNew, 2, proto::new_payload(2, 90, 10, proto::kSideBuy));
+  client.read_exchange(2);
+
+  client.send_frame(proto::kTypeReplace, 3, proto::replace_payload(2, 100, 10));
+  const std::vector<proto::ParsedFrame> reply = client.read_exchange(3);
+  ASSERT_EQ(reply.size(), 2U);
+  EXPECT_EQ(reply[0].msg_type, proto::kTypeExecution);
+  EXPECT_EQ(reply[0].exec_maker_id(), 1U);
+  EXPECT_EQ(reply[0].exec_taker_id(), 2U);
+  EXPECT_EQ(reply[0].exec_price(), 100);
+  EXPECT_EQ(reply[1].msg_type, proto::kTypeAck);
+  EXPECT_EQ(reply[1].ack_status(), proto::kStatusFilled);
+
+  server.stop();
+  ts::ExpectBookInvariants(server.engine().book());
+}
+
+// --- business rejects: connection stays open -----------------------------
+
+TEST(ServerLoopbackTest, DuplicateIdIsBusinessRejectThenConnectionContinues) {
+  LoopbackServer server;
+  BlockingClient client{server.port()};
+
+  client.send_frame(proto::kTypeNew, 1, proto::new_payload(1, 100, 10, proto::kSideBuy));
+  EXPECT_EQ(terminal_of(client.read_exchange(1)).ack_status(), proto::kStatusRested);
+
+  client.send_frame(proto::kTypeNew, 2, proto::new_payload(1, 101, 5, proto::kSideBuy));
+  const proto::ParsedFrame reject = terminal_of(client.read_exchange(2));
+  EXPECT_EQ(reject.msg_type, proto::kTypeReject);
+  EXPECT_EQ(reject.reject_category(), proto::kCategoryBusiness);
+  EXPECT_EQ(reject.reject_reason(), proto::kReasonDuplicateId);
+
+  // The connection is still open: the next request/response round trip succeeds.
+  client.send_frame(proto::kTypeNew, 3, proto::new_payload(2, 100, 10, proto::kSideBuy));
+  EXPECT_EQ(terminal_of(client.read_exchange(3)).ack_status(), proto::kStatusRested);
+
+  server.stop();
+}
+
+TEST(ServerLoopbackTest, DomainInvalidValueIsBusinessRejectThenContinues) {
+  LoopbackServer server;
+  BlockingClient client{server.port()};
+
+  client.send_frame(proto::kTypeNew, 1, proto::new_payload(1, 0, 10, proto::kSideBuy)); // price 0
+  const proto::ParsedFrame reject = terminal_of(client.read_exchange(1));
+  EXPECT_EQ(reject.msg_type, proto::kTypeReject);
+  EXPECT_EQ(reject.reject_category(), proto::kCategoryBusiness);
+  EXPECT_EQ(reject.reject_reason(), proto::kReasonInvalidOrder);
+
+  // Still open: the next round trip succeeds.
+  client.send_frame(proto::kTypeNew, 2, proto::new_payload(1, 100, 10, proto::kSideBuy));
+  EXPECT_EQ(terminal_of(client.read_exchange(2)).ack_status(), proto::kStatusRested);
+
+  server.stop();
+}
+
+// --- fragmentation and batching ----------------------------------------
+
+TEST(ServerLoopbackTest, OneByteAtATime) {
+  LoopbackServer server;
+  BlockingClient client{server.port()};
+
+  client.send_frame_fragmented(proto::kTypeNew, 55,
+                               proto::new_payload(1, 100, 10, proto::kSideBuy));
+  EXPECT_EQ(terminal_of(client.read_exchange(55)).ack_status(), proto::kStatusRested);
+
+  server.stop();
+}
+
+TEST(ServerLoopbackTest, HeaderThenPayloadInSeparateWrites) {
+  LoopbackServer server;
+  BlockingClient client{server.port()};
+
+  const std::string whole =
+      proto::frame(proto::kTypeNew, 77, proto::new_payload(1, 100, 10, proto::kSideBuy));
+  client.send(whole.substr(0, 6));   // partial header
+  client.send(whole.substr(6, 6));   // rest of header
+  client.send(whole.substr(12, 10)); // partial payload
+  client.send(whole.substr(22));     // rest of payload
+  EXPECT_EQ(terminal_of(client.read_exchange(77)).ack_status(), proto::kStatusRested);
+
+  server.stop();
+}
+
+TEST(ServerLoopbackTest, ManyFramesInOneWriteComeBackInOrder) {
   LoopbackServer server;
   BlockingClient client{server.port()};
 
   std::string batch;
-  for (int i = 1; i <= 100; ++i) {
-    batch += "NEW " + std::to_string(i) + " BUY " + std::to_string(100 + i) + " 1\n";
+  for (std::uint32_t i = 1; i <= 100; ++i) {
+    batch +=
+        proto::frame(proto::kTypeNew, i,
+                     proto::new_payload(i, 100 + static_cast<std::int64_t>(i), 1, proto::kSideBuy));
   }
   client.send(batch);
 
-  for (int i = 1; i <= 100; ++i) {
-    EXPECT_EQ(client.read_line(), "OK NEW " + std::to_string(i) + " RESTING 1");
+  for (std::uint32_t i = 1; i <= 100; ++i) {
+    const proto::ParsedFrame ack = terminal_of(client.read_exchange(i));
+    EXPECT_EQ(ack.correlation_id, i);
+    EXPECT_EQ(ack.ack_order_id(), i);
+    EXPECT_EQ(ack.ack_status(), proto::kStatusRested);
   }
 
   server.stop();
   EXPECT_EQ(server.engine().book().order_count(), 100U);
 }
 
-TEST(ServerLoopbackTest, FragmentedSendStillYieldsOneResponse) {
+TEST(ServerLoopbackTest, CompleteFramePlusPartialNextInOneWrite) {
   LoopbackServer server;
   BlockingClient client{server.port()};
 
-  client.send_fragmented("NEW 1 BUY 100 10\n"); // one byte per write
-  EXPECT_EQ(client.read_line(), "OK NEW 1 RESTING 10");
+  const std::string first =
+      proto::frame(proto::kTypeNew, 1, proto::new_payload(1, 100, 10, proto::kSideBuy));
+  const std::string second =
+      proto::frame(proto::kTypeNew, 2, proto::new_payload(2, 101, 10, proto::kSideBuy));
+
+  client.send(first + second.substr(0, 8)); // whole first + partial second
+  EXPECT_EQ(terminal_of(client.read_exchange(1)).ack_status(), proto::kStatusRested);
+
+  client.send(second.substr(8)); // finish the second
+  EXPECT_EQ(terminal_of(client.read_exchange(2)).ack_status(), proto::kStatusRested);
 
   server.stop();
+  EXPECT_EQ(server.engine().book().order_count(), 2U);
 }
 
-TEST(ServerLoopbackTest, MalformedCommandKeepsConnectionOpen) {
-  LoopbackServer server;
-  BlockingClient client{server.port()};
+// --- protocol errors: reject then close --------------------------------
 
-  client.send("NEW garbage\nCANCEL 1\nFROB\n");
-  EXPECT_EQ(client.read_line(), "ERR wrong_arity NEW");
-  EXPECT_EQ(client.read_line(), "OK CANCEL 1 NOTFOUND");
-  EXPECT_EQ(client.read_line(), "ERR unknown_verb FROB");
-
-  // Still usable.
-  client.send("NEW 5 BUY 100 10\n");
-  EXPECT_EQ(client.read_line(), "OK NEW 5 RESTING 10");
-
-  server.stop();
-}
-
-TEST(ServerLoopbackTest, DomainInvalidInputIsAnErrorNotADisconnect) {
-  LoopbackServer server;
-  BlockingClient client{server.port()};
-
-  client.send("NEW 1 BUY 0 10\n"); // price 0 rejected by Price's constructor
-  EXPECT_EQ(client.read_line().substr(0, 17), "ERR invalid_order");
-
-  client.send("NEW 1 BUY 100 10\n");
-  EXPECT_EQ(client.read_line(), "OK NEW 1 RESTING 10");
-
-  server.stop();
-}
-
-TEST(ServerLoopbackTest, OverlongLineIsRejectedAndConnectionClosed) {
-  ServerConfig config;
-  config.port = 0;
-  config.verbose = false;
-  config.max_line_bytes = 64;
+void expect_protocol_reject_then_close(const ServerConfig& config, const std::string& frame_bytes,
+                                       std::uint8_t expected_reason) {
   LoopbackServer server{config};
   BlockingClient client{server.port()};
 
-  client.send(std::string(200, 'x') + "\n");
-  EXPECT_EQ(client.read_line(), "ERR line_too_long");
-  EXPECT_TRUE(client.at_eof()); // server closed after flushing the error
+  client.send(frame_bytes);
+  const proto::ParsedFrame reject = client.read_frame();
+  EXPECT_EQ(reject.msg_type, proto::kTypeReject);
+  EXPECT_EQ(reject.reject_category(), proto::kCategoryProtocol);
+  EXPECT_EQ(reject.reject_reason(), expected_reason);
+  EXPECT_TRUE(client.at_eof()); // server closed after flushing the reject
 
   server.stop();
 }
 
-TEST(ServerLoopbackTest, ResponseBacklogCapDisconnectsASlowConsumer) {
+ServerConfig quiet_config() {
   ServerConfig config;
   config.port = 0;
   config.verbose = false;
-  config.max_write_queue_bytes = 100; // a few "OK CANCEL 999 NOTFOUND\n" lines
-  LoopbackServer server{config};
+  return config;
+}
+
+TEST(ServerLoopbackTest, UnsupportedVersionRejectThenClose) {
+  std::string frame = proto::frame(proto::kTypeNew, 9, proto::new_payload(1, 100, 10, 0));
+  frame[0] = 0x02;
+  expect_protocol_reject_then_close(quiet_config(), frame, proto::kReasonUnsupportedVersion);
+}
+
+TEST(ServerLoopbackTest, UnknownTypeRejectThenClose) {
+  std::string frame = proto::frame(0x77, 9, proto::cancel_payload(1));
+  expect_protocol_reject_then_close(quiet_config(), frame, proto::kReasonUnknownMsgType);
+}
+
+TEST(ServerLoopbackTest, BadPayloadLengthRejectThenClose) {
+  // A NEW header declaring 24 payload bytes (REPLACE's size) then 24 bytes.
+  const std::string frame =
+      proto::frame_declared_len(proto::kTypeNew, 9, 24, std::string(24, '\0'));
+  expect_protocol_reject_then_close(quiet_config(), frame, proto::kReasonBadPayloadLength);
+}
+
+TEST(ServerLoopbackTest, OversizedInboundPayloadRejectThenClose) {
+  // payload_len = 33 (EXECUTION's size) must be unreachable inbound.
+  const std::string frame =
+      proto::frame_declared_len(proto::kTypeNew, 9, 33, std::string(33, '\0'));
+  expect_protocol_reject_then_close(quiet_config(), frame, proto::kReasonFrameTooLarge);
+}
+
+TEST(ServerLoopbackTest, NonZeroFlagsRejectThenClose) {
+  std::string frame =
+      proto::frame(proto::kTypeNew, 9, proto::new_payload(1, 100, 10, 0), proto::kVersion, 0x0001);
+  expect_protocol_reject_then_close(quiet_config(), frame, proto::kReasonBadFlags);
+}
+
+TEST(ServerLoopbackTest, MalformedSideRejectThenClose) {
+  const std::string frame =
+      proto::frame(proto::kTypeNew, 9, proto::new_payload(1, 100, 10, /*side=*/0x05));
+  expect_protocol_reject_then_close(quiet_config(), frame, proto::kReasonMalformedEnum);
+}
+
+TEST(ServerLoopbackTest, GoodFrameThenBadHeaderInOneWrite) {
+  LoopbackServer server;
   BlockingClient client{server.port()};
 
-  // One packet of many commands: the server frames and dispatches the whole
-  // batch before any write completes, so the queued-response bytes exceed the
-  // cap deterministically and the session is closed.
-  std::string batch;
-  for (int i = 0; i < 20; ++i) {
-    batch += "CANCEL 999\n";
-  }
-  client.send(batch);
+  std::string good = proto::frame(proto::kTypeNew, 1, proto::new_payload(1, 100, 10, 0));
+  std::string bad = proto::frame(proto::kTypeCancel, 2, proto::cancel_payload(1));
+  bad[0] = 0x09; // unsupported version
+  client.send(good + bad);
 
-  // Some replies may arrive before the cap trips; then the socket is closed.
-  std::string all;
-  for (;;) {
-    if (client.at_eof()) {
-      break;
-    }
-    all += client.read_line();
-    all += '\n';
-  }
-  EXPECT_LT(all.size(), batch.size()); // it did NOT answer all 20
+  EXPECT_EQ(terminal_of(client.read_exchange(1)).ack_status(), proto::kStatusRested);
+  const proto::ParsedFrame reject = client.read_frame();
+  EXPECT_EQ(reject.msg_type, proto::kTypeReject);
+  EXPECT_EQ(reject.reject_reason(), proto::kReasonUnsupportedVersion);
+  EXPECT_TRUE(client.at_eof());
+
   server.stop();
 }
 
-// --- lifecycle -------------------------------------------------------
+// --- lifecycle --------------------------------------------------------
 
 TEST(ServerLoopbackTest, EngineStateSurvivesDisconnectAndReconnect) {
   LoopbackServer server;
-
   {
     BlockingClient a{server.port()};
-    a.send("NEW 7 BUY 100 10\n");
-    EXPECT_EQ(a.read_line(), "OK NEW 7 RESTING 10");
-    a.close(); // A goes away
+    a.send_frame(proto::kTypeNew, 1, proto::new_payload(7, 100, 10, proto::kSideBuy));
+    EXPECT_EQ(terminal_of(a.read_exchange(1)).ack_status(), proto::kStatusRested);
+    a.close();
   }
 
   BlockingClient b{server.port()};
-  b.send("CANCEL 7\n");
-  EXPECT_EQ(b.read_line(), "OK CANCEL 7 CANCELLED"); // the order outlived session A
+  b.send_frame(proto::kTypeCancel, 2, proto::cancel_payload(7));
+  EXPECT_EQ(terminal_of(b.read_exchange(2)).ack_status(), proto::kStatusCancelled);
 
   server.stop();
   EXPECT_TRUE(server.engine().book().empty());
@@ -179,121 +369,115 @@ TEST(ServerLoopbackTest, EngineStateSurvivesDisconnectAndReconnect) {
 TEST(ServerLoopbackTest, CleanShutdownWhileClientConnected) {
   LoopbackServer server;
   BlockingClient client{server.port()};
-  client.send("NEW 1 BUY 100 10\n");
-  EXPECT_EQ(client.read_line(), "OK NEW 1 RESTING 10");
+  client.send_frame(proto::kTypeNew, 1, proto::new_payload(1, 100, 10, proto::kSideBuy));
+  EXPECT_EQ(terminal_of(client.read_exchange(1)).ack_status(), proto::kStatusRested);
 
   server.stop(); // returns only after the io thread has joined
   EXPECT_TRUE(client.at_eof());
 }
 
-TEST(ServerLoopbackTest, ExecutionCancelReplaceOverTheWire) {
-  LoopbackServer server;
-  BlockingClient client{server.port()};
-
-  client.send("NEW 1 SELL 100 10\n");
-  EXPECT_EQ(client.read_line(), "OK NEW 1 RESTING 10");
-  client.send("NEW 2 SELL 101 10\n");
-  EXPECT_EQ(client.read_line(), "OK NEW 2 RESTING 10");
-
-  client.send("NEW 3 BUY 100 4\n"); // partial hit on id 1
-  EXPECT_EQ(client.read_line(), "FILL 1 3 100 4");
-  EXPECT_EQ(client.read_line(), "OK NEW 3 FILLED 4");
-
-  client.send("REPLACE 1 101 6\n"); // move id 1 to 101: still no cross (asks only)
-  EXPECT_EQ(client.read_line(), "OK REPLACE 1 REPLACED RESTING 6");
-
-  client.send("CANCEL 2\n");
-  EXPECT_EQ(client.read_line(), "OK CANCEL 2 CANCELLED");
-
-  server.stop();
-  ts::ExpectBookInvariants(server.engine().book());
-}
-
-TEST(ServerLoopbackTest, DuplicateIdOverTheWire) {
-  LoopbackServer server;
-  BlockingClient client{server.port()};
-
-  client.send("NEW 1 BUY 100 10\n");
-  EXPECT_EQ(client.read_line(), "OK NEW 1 RESTING 10");
-  client.send("NEW 1 BUY 101 5\n");
-  EXPECT_EQ(client.read_line(), "ERR duplicate_id 1");
-
-  server.stop();
-}
-
-// --- multiple clients ---------------------------------------------
+// --- multiple clients ----------------------------------------------
 
 TEST(ServerLoopbackTest, TwoClientsFullySerializedGivesDeterministicBook) {
   LoopbackServer server;
-
-  // Client 1 completes its whole batch (send + drain replies) before client 2
-  // starts, so the engine sees an exactly-defined command order.
   {
     BlockingClient c1{server.port()};
-    c1.send("NEW 1 SELL 100 10\nNEW 2 SELL 101 10\n");
-    c1.read_lines(2);
+    c1.send_frame(proto::kTypeNew, 1, proto::new_payload(1, 100, 10, proto::kSideSell));
+    c1.read_exchange(1);
+    c1.send_frame(proto::kTypeNew, 2, proto::new_payload(2, 101, 10, proto::kSideSell));
+    c1.read_exchange(2);
     c1.close();
   }
   {
     BlockingClient c2{server.port()};
-    c2.send("NEW 3 BUY 100 15\nCANCEL 2\n");
-    const std::vector<std::string> replies = c2.read_lines(3);
-    EXPECT_EQ(replies[0], "FILL 1 3 100 10");
-    EXPECT_EQ(replies[1], "OK NEW 3 PARTIAL 10 RESTING 5");
-    EXPECT_EQ(replies[2], "OK CANCEL 2 CANCELLED");
+    c2.send_frame(proto::kTypeNew, 3, proto::new_payload(3, 100, 15, proto::kSideBuy));
+    const std::vector<proto::ParsedFrame> reply = c2.read_exchange(3);
+    ASSERT_EQ(reply.size(), 2U);
+    EXPECT_EQ(reply[0].msg_type, proto::kTypeExecution);
+    EXPECT_EQ(reply[0].exec_quantity(), 10);
+    EXPECT_EQ(reply[1].ack_status(), proto::kStatusPartiallyFilled);
+    EXPECT_EQ(reply[1].ack_filled_qty(), 10);
+    EXPECT_EQ(reply[1].ack_resting_qty(), 5);
+    c2.send_frame(proto::kTypeCancel, 4, proto::cancel_payload(2));
+    EXPECT_EQ(terminal_of(c2.read_exchange(4)).ack_status(), proto::kStatusCancelled);
     c2.close();
   }
 
   server.stop();
 
-  // Independent reference: the same commands, in the same order, on a bare engine.
   MatchingEngine reference{InstrumentId{1}};
-  reference.process(mercury::Order{OrderId{1}, InstrumentId{1}, mercury::Side::Sell, Price{100},
-                                   mercury::Quantity{10}});
-  reference.process(mercury::Order{OrderId{2}, InstrumentId{1}, mercury::Side::Sell, Price{101},
-                                   mercury::Quantity{10}});
-  reference.process(mercury::Order{OrderId{3}, InstrumentId{1}, mercury::Side::Buy, Price{100},
-                                   mercury::Quantity{15}});
+  reference.process(
+      mercury::Order{OrderId{1}, InstrumentId{1}, Side::Sell, Price{100}, Quantity{10}});
+  reference.process(
+      mercury::Order{OrderId{2}, InstrumentId{1}, Side::Sell, Price{101}, Quantity{10}});
+  reference.process(
+      mercury::Order{OrderId{3}, InstrumentId{1}, Side::Buy, Price{100}, Quantity{15}});
   (void)reference.cancel(OrderId{2});
 
   EXPECT_EQ(ts::describe(server.engine().book()), ts::describe(reference.book()));
 }
 
-TEST(ServerLoopbackTest, ThreeInterleavedClientsPreserveInvariantsAndConservation) {
+TEST(ServerLoopbackTest, ThreeInterleavedClientsPreserveInvariants) {
   LoopbackServer server;
   BlockingClient a{server.port()};
   BlockingClient b{server.port()};
   BlockingClient c{server.port()};
 
-  // Round-robin a handful of resting orders across three connections. Exact
-  // interleaving is up to the OS, so we assert only interleaving-independent
-  // properties.
-  a.send("NEW 1 BUY 100 10\n");
-  b.send("NEW 2 BUY 100 10\n");
-  c.send("NEW 3 SELL 200 10\n");
-  EXPECT_EQ(a.read_line(), "OK NEW 1 RESTING 10");
-  EXPECT_EQ(b.read_line(), "OK NEW 2 RESTING 10");
-  EXPECT_EQ(c.read_line(), "OK NEW 3 RESTING 10");
+  a.send_frame(proto::kTypeNew, 1, proto::new_payload(1, 100, 10, proto::kSideBuy));
+  b.send_frame(proto::kTypeNew, 2, proto::new_payload(2, 100, 10, proto::kSideBuy));
+  c.send_frame(proto::kTypeNew, 3, proto::new_payload(3, 200, 10, proto::kSideSell));
+  EXPECT_EQ(terminal_of(a.read_exchange(1)).ack_status(), proto::kStatusRested);
+  EXPECT_EQ(terminal_of(b.read_exchange(2)).ack_status(), proto::kStatusRested);
+  EXPECT_EQ(terminal_of(c.read_exchange(3)).ack_status(), proto::kStatusRested);
 
-  a.send("NEW 4 SELL 201 5\n");
-  b.send("CANCEL 1\n");
-  c.send("NEW 5 BUY 99 7\n");
-  EXPECT_EQ(a.read_line(), "OK NEW 4 RESTING 5");
-  EXPECT_EQ(b.read_line(), "OK CANCEL 1 CANCELLED");
-  EXPECT_EQ(c.read_line(), "OK NEW 5 RESTING 7");
+  a.send_frame(proto::kTypeNew, 4, proto::new_payload(4, 201, 5, proto::kSideSell));
+  b.send_frame(proto::kTypeCancel, 5, proto::cancel_payload(1));
+  c.send_frame(proto::kTypeNew, 6, proto::new_payload(5, 99, 7, proto::kSideBuy));
+  EXPECT_EQ(terminal_of(a.read_exchange(4)).ack_status(), proto::kStatusRested);
+  EXPECT_EQ(terminal_of(b.read_exchange(5)).ack_status(), proto::kStatusCancelled);
+  EXPECT_EQ(terminal_of(c.read_exchange(6)).ack_status(), proto::kStatusRested);
 
   server.stop();
 
   const MatchingEngine& engine = server.engine();
   ts::ExpectBookInvariants(engine.book());
-  // No crossing was possible (bids <= 100, asks >= 200), so every survivor rests:
-  // ids 2, 3, 4, 5 present; id 1 cancelled.
   EXPECT_EQ(engine.book().order_count(), 4U);
   EXPECT_FALSE(engine.book().contains(OrderId{1}));
   EXPECT_TRUE(engine.book().contains(OrderId{2}));
-  EXPECT_TRUE(engine.book().contains(OrderId{3}));
-  EXPECT_TRUE(engine.book().contains(OrderId{4}));
   EXPECT_TRUE(engine.book().contains(OrderId{5}));
+}
+
+// --- backpressure ---------------------------------------------------
+
+TEST(ServerLoopbackTest, ResponseBacklogCapDisconnectsASlowConsumer) {
+  ServerConfig config = quiet_config();
+  config.max_write_queue_bytes = 120; // a few ACK frames (37 bytes each)
+  LoopbackServer server{config};
+  BlockingClient client{server.port()};
+
+  // One packet of many requests: the server frames and dispatches the whole
+  // batch before any write completes, so queued response bytes exceed the cap
+  // deterministically and the session is closed.
+  std::string batch;
+  for (std::uint32_t i = 1; i <= 40; ++i) {
+    batch += proto::frame(proto::kTypeCancel, i, proto::cancel_payload(999));
+  }
+  client.send(batch);
+
+  std::size_t frames_read = 0;
+  for (;;) {
+    if (client.at_eof()) {
+      break;
+    }
+    try {
+      client.read_frame();
+      ++frames_read;
+    } catch (const std::system_error&) {
+      break;
+    }
+  }
+  EXPECT_LT(frames_read, 40U); // it did NOT answer all 40 before closing
+  server.stop();
 }
 
 } // namespace

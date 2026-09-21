@@ -1,8 +1,20 @@
 # 0010 — TCP order-entry gateway (Phase 3A)
 
-- **Status:** accepted
+- **Status:** accepted (networking architecture); the temporary text protocol it
+  defines was **superseded by ADR 0011** (Phase 3B, 2026-09-08)
 - **Date:** 2026-09-07
 - **Phase:** 3A
+
+> **Phase 3B note.** The networking architecture in this record — two libraries,
+> single-threaded `io_context`, `shared_ptr`/`weak_ptr` session ownership,
+> bounded write queue and session count, graceful shutdown, `OrderEntryService`
+> as the sole engine caller — is current and unchanged. The **line-oriented text
+> command format** described below is gone: ADR 0011 replaced it with the v1
+> compact binary protocol and Phase 3B deleted the text parser, newline framing,
+> text serializer, their tests, and the `--max-line` / `max_line_bytes` knob.
+> Where this document says "text", "line", `parse_command`, `serialize_response`,
+> `extract_lines` or `ERR ...`, read `wire::decode_payload`,
+> `wire::encode_response`, `wire::extract_frames` and the binary `REJECT` frame.
 
 ## Context
 
@@ -101,6 +113,10 @@ foreign instrument is not expressible on the wire). Every gateway header
 carries a "TEMPORARY (Phase 3A)" banner. The Phase 3B ADR is required to delete
 this format.
 
+> **Done: ADR 0011.** This text format, its parser, framing, serializer and
+> tests were removed in Phase 3B and replaced by the v1 binary protocol. The
+> "instrument implicit" decision was kept.
+
 Integer fields are parsed for *syntax* only (base-10, no sign, fits the target
 width). Domain validity — non-zero id, strictly positive price/quantity — is
 enforced by `OrderId` / `Price` / `Quantity` construction inside
@@ -108,6 +124,14 @@ enforced by `OrderId` / `Price` / `Quantity` construction inside
 already anticipates.
 
 ### How Phase 3B replaces the codec without touching TCP / session / app
+
+> **Done: ADR 0011.** It played out as predicted. `parse_command` →
+> `wire::decode_payload`, `serialize_response` → `wire::encode_response`,
+> `extract_lines` → `wire::extract_frames` (one call site in
+> `Session::handle_input`). `Command` / `Response` kept their shapes (`FillLine`
+> gained one domain field, `aggressor`). `TcpServer`, `OrderEntryService`,
+> ownership, write queue and shutdown were untouched. The `Framing` policy
+> template was again considered and again rejected.
 
 Only three things know the wire format, all small:
 

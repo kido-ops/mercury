@@ -22,7 +22,8 @@ std::vector<FillLine> to_fill_lines(const std::vector<Execution>& executions) {
     fills.push_back(FillLine{.maker_id = execution.maker().value(),
                              .taker_id = execution.taker().value(),
                              .price = execution.price().ticks(),
-                             .quantity = execution.quantity().value()});
+                             .quantity = execution.quantity().value(),
+                             .aggressor = execution.aggressor()});
   }
   return fills;
 }

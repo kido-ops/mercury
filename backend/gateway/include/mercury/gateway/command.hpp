@@ -6,13 +6,12 @@
 
 #include "mercury/types.hpp"
 
-// Phase 3A order-entry commands: the decoded form of one client request.
+// Order-entry commands: the decoded form of one client request.
 //
-// TEMPORARY (Phase 3A). These structs are what the throwaway text protocol
-// decodes into and what the application layer acts on. Phase 3B replaces the
-// *codec* (command_parser) with a compact binary decoder but keeps these
-// decoded shapes, so nothing downstream of the parser changes. See
-// docs/decisions/0010-tcp-order-entry-gateway.md.
+// Wire-format-independent. The Phase 3B binary decoder (wire::decode_payload)
+// produces these; OrderEntryService consumes them. They carry no protocol
+// concerns and would be unchanged by another wire format. See
+// docs/decisions/0011-binary-order-entry-protocol.md.
 //
 // The integer fields are raw wire values, NOT yet domain-validated. Turning
 // them into OrderId / Price / Quantity (which reject zero / non-positive values

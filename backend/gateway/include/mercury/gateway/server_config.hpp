@@ -15,10 +15,10 @@ struct ServerConfig {
   std::uint16_t port = 0; // 0 => OS-assigned ephemeral port (used by tests)
   std::uint32_t instrument = 1;
 
-  // Longest accepted command line, delimiter included. Caps per-connection read
-  // buffering: a client cannot force unbounded accumulation by never sending a
-  // newline.
-  std::size_t max_line_bytes = 512;
+  // Per-connection inbound framing is bounded by a compile-time constant, not a
+  // config field: a complete frame is at most wire::kMaxInboundFrameSize (37)
+  // bytes, and inbuf_ never holds more than one partial trailing frame. A client
+  // cannot force unbounded accumulation.
 
   // Cap on a single connection's queued (not-yet-written) response bytes. A
   // client that stops reading its socket is closed rather than buffered without
