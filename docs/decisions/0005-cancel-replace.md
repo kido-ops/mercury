@@ -1,8 +1,18 @@
 # 0005 — Cancellation and modify/replace (Phase 1D)
 
-- **Status:** accepted
+- **Status:** accepted (Phase 1D baseline); the O(N) linear-scan lookup this
+  record designs was replaced by **ADR 0009**'s order-location index
+  (Phase 2C, 2026-09-05)
 - **Date:** 2026-09-04
 - **Phase:** 1D
+
+> **Phase 2C note.** The "Locate by linear scan; no location index" decision
+> below was the deliberate Phase 1D baseline, explicitly deferred pending a
+> benchmark (see "Alternatives weighed and deferred"). ADR 0009 is that
+> benchmark: it replaces `active_ids_` with an `OrderId -> {Side, Price,
+> iterator}` map, giving O(log N) lookup with no scan. Where this document
+> says lookup is "O(N) with an O(log N) fast negative," current behavior is
+> O(log N) with no scan in any case.
 
 ## Context
 

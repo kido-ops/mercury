@@ -1,8 +1,21 @@
 # 0003 — Baseline order book representation (Phase 1B)
 
-- **Status:** accepted
+- **Status:** accepted (Phase 1B baseline); the `std::deque<Order>` FIFO
+  container this record chooses was replaced by `std::list<Order>` in
+  **ADR 0009** (Phase 2C, 2026-09-05)
 - **Date:** 2026-09-03
 - **Phase:** 1B
+
+> **Phase 2C note.** The "`std::deque<Order>` for the FIFO queue at each
+> price" decision below was correct for Phase 1B, which had no by-id
+> removal. ADR 0009 needed a per-order handle that survives an interior
+> cancel elsewhere in the same level — `std::deque`'s interior `erase`
+> invalidates every other iterator/reference in that deque, which is exactly
+> the "only worth it with a measured need for iterator-stable mid-queue
+> erase" condition this document names for `std::list` (see "The
+> alternatives were considered and rejected" below). That condition was
+> later met, and the container was swapped; `PriceLevel`'s public API did
+> not change.
 
 ## Context
 

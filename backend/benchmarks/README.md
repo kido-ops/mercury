@@ -114,8 +114,9 @@ methodology any future data-structure change here should repeat:
 
 - `BM_Cancel_Middle`, `BM_Cancel_Late`, `BM_Replace_Upsize`,
   `BM_Replace_MoveNonCrossing`, `BM_Replace_MoveCrossing`,
-  `BM_Replace_Downsize` — the direct target. Improved 20.9x–72.8x at depth
-  10,000.
+  `BM_Replace_Downsize` — the direct target. Improved 20.9x–72.9x at depth
+  10,000 (recomputed directly from `bench-results/before.json`/`after.json`
+  mean values; see the table in the root `README.md`).
 - `BM_Process_Rest_SamePrice`, `BM_Process_Sweep` — regressed materially
   (34% and 34–51% respectively) from `std::list`'s per-node
   allocation/deallocation replacing `std::deque`'s amortized chunked
@@ -134,10 +135,13 @@ Benchmark output both numbers were read from.
 
 ## Caveats
 
-- Numbers are specific to the machine and toolchain they were measured on
-  (recorded in the Phase 2A report). Do not compare absolute numbers across
-  machines; comparisons across a code change should be made on the same
-  machine, same build type, same command.
+- Numbers are specific to the machine and toolchain they were measured on —
+  see `docs/decisions/0007-baseline-benchmarks.md` for the recorded
+  environment (a shared WSL2 development machine, `cpu_scaling_enabled:
+  false`, no CPU model string captured) and `bench-results/before.json` /
+  `after.json` for the raw Google Benchmark JSON context blocks. Do not
+  compare absolute numbers across machines; comparisons across a code
+  change should be made on the same machine, same build type, same command.
 - `BM_Cancel_*`/`BM_Replace_*` all use a single price level as the fixture
   (see the ADR for why); a construction spreading orders across many
   single-order levels would exercise a different code path of the same

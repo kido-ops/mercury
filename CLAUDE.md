@@ -48,8 +48,16 @@ End every implementation phase with a structured report containing:
 
 ## Current state
 
-Phase 0 is complete: build system, GoogleTest + Google Benchmark harnesses
-(via CMake `FetchContent`), `.clang-format`, `.clang-tidy`, sanitizer wiring,
-and GitHub Actions CI. The only compiled code is `mercury::version()` in
-`backend/`, which exists solely to exercise the toolchain. No trading-domain
-types exist yet. See `docs/architecture.md` and `docs/decisions/`.
+Phase 3B is complete: a deterministic price-time-priority matching engine
+with integer-tick pricing, cancellation and replace, an order-location index
+(`docs/decisions/0009-order-location-index.md`) replacing the earlier O(N)
+scan, an invariant/differential test suite, a benchmark and profiling
+harness with committed before/after evidence, a single-threaded Asio TCP
+order-entry gateway, and a compact versioned binary wire protocol
+(`docs/decisions/0011-binary-order-entry-protocol.md`). This is the
+functional MVP; Phase 3C (concurrency) has not started.
+
+Phase 7 is a documentation/presentation polish pass — no production code,
+tests, benchmark sources, protocol semantics, or CI configuration change.
+See `README.md`, `docs/architecture.md`, and `docs/decisions/` for the full
+phase-by-phase record.

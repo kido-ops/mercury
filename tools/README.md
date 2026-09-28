@@ -21,20 +21,9 @@ python3 tools/mercury_client.py --port 9001 \
     new 1 buy 10050 100  new 2 sell 10050 40  cancel 1
 ```
 
-Expected output:
-
-```
--> NEW      cid=1 (25 payload bytes)
-   <- ACK       cid=1 order=1 RESTED filled=0 resting=100
--> NEW      cid=2 (25 payload bytes)
-   <- EXECUTION cid=2 maker=1 taker=2 price=10050 qty=40 aggressor=SELL
-   <- ACK       cid=2 order=2 FILLED filled=40 resting=0
--> CANCEL   cid=3 (8 payload bytes)
-   <- ACK       cid=3 order=1 CANCELLED filled=0 resting=0
-```
-
-(The second `NEW` fills 40 of order 1's 100, leaving 60 resting; `CANCEL 1` then
-removes that remainder.)
+For the full expected output line-by-line, see the "Demo" section of the
+root [`README.md`](../README.md). In short: the second `NEW` fills 40 of
+order 1's 100, leaving 60 resting; `CANCEL 1` then removes that remainder.
 
 Commands:
 

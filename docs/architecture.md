@@ -119,7 +119,7 @@ Implemented so far:
   `find_resting`/`remove_resting`/`reduce_resting` are now O(log N) with no
   linear scan in any case, down from up to three scan-equivalent passes
   (Phase 2B's H1/H2). This is a measured, explicit trade-off, not an
-  across-the-board win: cancel/replace at depth 10,000 improved 20.9x–72.8x,
+  across-the-board win: cancel/replace at depth 10,000 improved 20.9x–72.9x,
   while `Rest_SamePrice` and `Sweep` regressed materially (34–51%) from
   `std::list`'s per-node allocation replacing `std::deque`'s amortized
   chunked storage, and the larger `MixedWorkload` cases improved overall
@@ -181,6 +181,12 @@ Implemented so far:
 There is still no market orders, time-in-force, event stream, market data, or
 persistence. Concurrency (worker pools, sharded books) is Phase 3C.
 
+- **Phase 7** is a documentation/presentation polish pass over the Phase 3B
+  MVP: README restructuring, architecture/sequence diagrams, ADR
+  cross-linking, and verifying every benchmark and CLI claim against
+  committed artifacts and current code. No architecture, matching, protocol,
+  or CI change. See the root `README.md`.
+
 ## Intended long-term layering
 
 ```
@@ -195,6 +201,18 @@ persistence. Concurrency (worker pools, sharded books) is Phase 3C.
         events                          (future — Phase 1/5)
                 |
     market data  /  persistence         (future — Phase 4 / Phase 5)
+```
+
+```mermaid
+flowchart TD
+    frontend["frontend / dashboard<br/>(future — Phase 6)"]
+    gateway["API / gateway<br/>(Phase 3A TCP gateway; Phase 3B binary protocol)"]
+    engine["matching engine<br/>(implemented — Phase 1)"]
+    books["in-memory order books<br/>(implemented — Phase 1)"]
+    events["events<br/>(future — Phase 1/5)"]
+    downstream["market data / persistence<br/>(future — Phase 4 / Phase 5)"]
+
+    frontend --> gateway --> engine --> books --> events --> downstream
 ```
 
 Dependencies point downward only. A lower layer never knows about a higher one.
