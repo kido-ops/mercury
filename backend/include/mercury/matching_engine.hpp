@@ -69,7 +69,7 @@ namespace mercury {
 ///     order is already gone and is not restored.
 class MatchingEngine {
 public:
-  explicit MatchingEngine(InstrumentId instrument) noexcept : book_{instrument} {}
+  explicit MatchingEngine(InstrumentId instrument) : book_{instrument} {}
 
   [[nodiscard]] InstrumentId instrument() const noexcept { return book_.instrument(); }
 

@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash Crash Throughput</title>
+<meta name="description" content="In an agent-based market where the true price is known, flash-crash depth is a phase transition in the selling rate relative to arbitrage throughput, not a function of size. Plus: which stylized facts of real markets the simulator reproduces, and which it does not.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,300..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css?v=2">
+<style>
+  body{font-size:13px;line-height:1.65}
+  .doc{max-width:980px;margin:0 auto;padding:0 16px 80px}
+  .top{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0;border-bottom:1px solid var(--rule2);font-size:10px;letter-spacing:.12em;color:var(--dim);font-variation-settings:'wdth' 75}
+  .top a{color:var(--amb);text-decoration:none}
+  .top a:hover{text-decoration:underline}
+  header.hd{padding:56px 0 28px;border-bottom:1px solid var(--rule)}
+  .kicker{font-size:10px;letter-spacing:.16em;color:var(--amb);font-variation-settings:'wdth' 75}
+  h1{margin:14px 0 18px;font-size:clamp(24px,4.4vw,40px);line-height:1.12;font-weight:600;letter-spacing:-.015em;font-variation-settings:'wdth' 100;max-width:22ch}
+  .lede{max-width:66ch;color:var(--tx);font-size:14px}
+  .lede b{color:var(--amb);font-weight:500}
+  .meta{display:flex;flex-wrap:wrap;gap:6px 24px;margin-top:22px;font-size:10.5px;color:var(--dim)}
+  .meta b{color:var(--tx);font-weight:500}
+  h2.s{display:flex;gap:14px;align-items:baseline;margin:56px 0 14px;font-size:15px;font-weight:600;letter-spacing:.01em;font-variation-settings:'wdth' 100}
+  h2.s span{color:var(--amb);font-size:10px;letter-spacing:.14em;font-variation-settings:'wdth' 75}
+  p{max-width:70ch;margin:0 0 14px}
+  p.dim{color:var(--dim)}
+  em.k{font-style:normal;color:var(--amb)}
+  code{font:inherit;color:var(--val)}
+  .fig{margin:22px 0 10px;border:1px solid var(--rule);background:var(--p)}
+  .fig .h{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:7px 10px;border-bottom:1px solid var(--rule);font-size:10px;letter-spacing:.1em;font-variation-settings:'wdth' 75}
+  .fig .h b{color:var(--amb);font-weight:600}
+  .fig .h i{font-style:normal;color:var(--dim);letter-spacing:.04em}
+  .fig canvas{height:340px}
+  .fig.short canvas{height:250px}
+  .fig .lg{display:flex;flex-wrap:wrap;gap:4px 18px;padding:7px 10px;border-top:1px solid var(--rule);font-size:10.5px;color:var(--dim)}
+  .fig .lg span::before{content:'';display:inline-block;width:10px;height:2px;margin:0 6px 3px 0;background:var(--c)}
+  .fig .lg span.dot::before{width:7px;height:7px;border-radius:50%;margin-bottom:0;vertical-align:-1px}
+  .cap{max-width:none;margin:0 0 6px;font-size:11px;color:var(--dim)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--rule);border:1px solid var(--rule);margin:22px 0 10px}
+  .grid2 .fig{margin:0;border:0}
+  @media (max-width:760px){.grid2{grid-template-columns:1fr}.fig canvas{height:280px}}
+  .heat{width:100%;border-collapse:collapse;font-size:11px}
+  .heat th{padding:6px 4px;text-align:right}
+  .heat th:first-child{text-align:left}
+  .heat td{padding:0;border:1px solid #000;text-align:right;height:38px;position:relative}
+  .heat td div{padding:4px 6px;line-height:1.25}
+  .heat td small{display:block;font-size:9px;opacity:.75}
+  .heat td.lab{background:var(--p);text-align:left;color:var(--dim);padding:4px 6px}
+  .wrap{overflow-x:auto}
+  .facts-t td,.facts-t th{padding:7px 6px}
+  .facts-t td:first-child{color:var(--tx)}
+  .facts-t .ok{color:var(--up)}.facts-t .no{color:var(--dn)}
+  .callout{border-left:2px solid var(--amb);padding:4px 0 4px 16px;margin:20px 0;max-width:70ch}
+  ol.find{padding-left:0;list-style:none;counter-reset:f;max-width:72ch}
+  ol.find li{counter-increment:f;display:grid;grid-template-columns:34px 1fr;margin:0 0 14px}
+  ol.find li::before{content:counter(f,decimal-leading-zero);color:var(--amb);font-size:11px;padding-top:2px}
+  .refs{font-size:11px;color:var(--dim);max-width:none}
+  .refs li{margin:0 0 6px}
+  h3.sub{margin:34px 0 10px;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--amb);font-variation-settings:'wdth' 75}
+</style>
+</head>
+<body>
+<div class="doc">
+  <nav class="top"><a href="../">← MERCURY TERMINAL</a><span>MERCURY · RESEARCH NOTE 01</span></nav>
+
+  <header class="hd">
+    <div class="kicker">MARKET MICROSTRUCTURE · AGENT-BASED SIMULATION</div>
+    <h1>A flash crash is a throughput problem, not a size problem</h1>
+    <p class="lede">A forced seller dumps stock into a simulated exchange whose true value never moves, so every tick of the drop is pure liquidity. Across <b id="n-runs">—</b> runs, crash depth turns out to be a <b>phase transition</b>. It depends on whether the selling <em>rate</em> exceeds the rate at which arbitrage capital can absorb it. Below that point, selling 8× more barely matters. Above it, the price falls <b>30–60× further</b>. The threshold is predicted by the arbitrageurs' own parameters, not fitted.</p>
+    <div class="meta">
+      <span>engine <b>C++20 price-time matching</b></span>
+      <span>agents <b>market makers · arbitrageurs · institutions · trend · retail Hawkes flow</b></span>
+      <span>runs <b>deterministic, reproducible by seed</b></span>
+    </div>
+  </header>
+
+  <h2 class="s"><span>01</span>Setup</h2>
+  <p>The market is the same one running live in the <a href="../" style="color:var(--amb)">terminal</a>: a C++20 limit-order-book matching engine with an agent population around it.</p>
+  <ul style="max-width:70ch;margin:0 0 14px 18px">
+    <li><b>Market makers</b> quote post-only, skew for inventory (Avellaneda–Stoikov) and learn from order flow.</li>
+    <li><b>Arbitrageurs</b> see the latent value and lean against mispricing.</li>
+    <li><b>Institutions</b> split Pareto-sized metaorders into child orders.</li>
+    <li><b>Trend followers.</b></li>
+    <li><b>Retail flow</b> arrives as a self-exciting Hawkes process.</li>
+  </ul>
+  <p>Each crash is a liquidator that must sell <code>Q</code> lots, spread evenly over <code>T</code> steps of 100 ms, starting 33 minutes into a session. Two grids:</p>
+  <p><em class="k">A · size × speed.</em> Q ∈ {25k, 50k, 100k, 150k, 200k} × T ∈ {2.5 s … 160 s}.<br>
+     <em class="k">B · speed of capital.</em> The arbitrageurs' activity rate r ∈ {0.1, 0.2, 0.4, 0.8} × the same T, with Q = 150k.</p>
+  <p class="dim">Each cell runs <span id="n-seeds">—</span> seeds; figures show medians. Because the latent value is pinned, "drawdown" is exactly the liquidity-driven mispricing, with no news to net out. Real crash studies never get that.</p>
+
+  <h2 class="s"><span>02</span>Depth collapses onto one variable</h2>
+  <p>Arbitrage throughput is the most stock the arbitrageurs can buy per step: agents × activity × clip size, which is <code>2 × r × 250</code> lots/step. Plot every cell's drawdown against the seller's realised rate divided by that throughput, and the 63 cells from both experiments fall on one curve:</p>
+  <div class="fig">
+    <div class="h"><b>FIG 1 · DRAWDOWN VS SELLING RATE / ARBITRAGE THROUGHPUT</b><i>median of 24 seeds per point · log–log</i></div>
+    <canvas id="f-collapse"></canvas>
+    <div class="lg">
+      <span class="dot" style="--c:var(--amb)">A · size × speed</span>
+      <span class="dot" style="--c:var(--val)">B · speed of capital</span>
+      <span class="dot" style="--c:transparent;box-shadow:none">hollow: seller filled &lt; 90% (price band hit)</span>
+      <span style="--c:var(--dn)">throughput = 1</span>
+    </div>
+  </div>
+  <p class="cap">Realised rate = lots actually sold / T. Drawdown = worst (value − mid) in ticks; 100 ticks = 1% of value.</p>
+  <p>Below about 0.6× throughput, the worst mispricing stays at 25–80 ticks whether the seller dumps 25k or 200k lots. This is roughly the band the arbitrageurs tolerate before acting. Near 1×, it jumps to hundreds and then thousands of ticks. Once selling outruns absorption, inventory piles up on market makers who are at their limits. The price then has to fall until someone with balance sheet arrives. That is <em class="k">slow-moving capital</em> (Duffie 2010), measured directly.</p>
+
+  <h2 class="s"><span>03</span>Size barely matters. Speed is everything.</h2>
+  <div class="fig">
+    <div class="h"><b>FIG 2 · MEDIAN DRAWDOWN BY SIZE AND DURATION</b><i>ticks · fill rate below</i></div>
+    <div class="wrap"><table class="heat" id="f-heat"></table></div>
+  </div>
+  <p>Read across a row: a fixed amount sold ever faster. Depth rises sharply, peaks, then <em>falls again</em>. Peaks sit on the diagonal Q/T ≈ 500 lots/step. The fastest sales are shallower because the exchange's ±250-tick band on marketable orders cancels what cannot fill. The seller who tries to dump 200k in 2.5 s gets only 9% done. <em class="k">The band works as a circuit breaker.</em></p>
+  <div class="callout">The worst outcome for both the market and the seller is to sell <b>just slowly enough to get filled</b>. Selling 200k lots in 40 s costs about 940 ticks per lot: 9% of value given away. The same order over 160 s costs under 1%.</div>
+
+  <div class="fig short">
+    <div class="h"><b>FIG 3 · ANATOMY OF A CRASH · Q = 150K</b><i>mean of 24 seeds · mid − value, ticks</i></div>
+    <canvas id="f-paths"></canvas>
+    <div class="lg" id="f-paths-lg"></div>
+  </div>
+
+  <h2 class="s"><span>04</span>Slow capital moves the cliff</h2>
+  <p>Experiment B holds the arbitrageurs' capital fixed and only changes how often they act. Halving their activity halves the critical selling rate. At r = 0.1, a 150k sale spread over 160 s, one that a fast market absorbs with a 30-tick wobble, takes the median price to <span id="b-worst">—</span>. The model has no trading halt, so nothing stops the fall. The capital existed throughout. It simply could not arrive in time.</p>
+  <div class="fig short">
+    <div class="h"><b>FIG 4 · DRAWDOWN VS SALE DURATION, BY ARBITRAGE ACTIVITY</b><i>Q = 150k · log y</i></div>
+    <canvas id="f-capital"></canvas>
+    <div class="lg" id="f-capital-lg"></div>
+  </div>
+
+  <h2 class="s"><span>05</span>Findings</h2>
+  <ol class="find">
+    <li><span><b>Crash depth is a phase transition in rate, not a function of size.</b> All 63 cells collapse onto realised rate ÷ arbitrage throughput, with the transition near 1. The threshold is computed from the agents' parameters, not fitted to the outcome.</span></li>
+    <li><span><b>The most damaging sale is the one paced just under the exchange's limits.</b> Faster orders trip the price band and go unfilled; slower ones are absorbed.</span></li>
+    <li><span><b>Per-order price bands act as circuit breakers.</b> They cap depth and the seller's cost by refusing to trade, at the price of leaving the position unsold.</span></li>
+    <li><span><b>The speed of capital matters as much as its size.</b> With the arbitrageurs' capital unchanged, cutting how often they act moves the cliff proportionally.</span></li>
+  </ol>
+  <p class="dim">Limits: one asset; arbitrageurs see the true value exactly; no cross-venue liquidity, no exchange-wide halt, and market makers do not widen their inventory limits under stress. The r = 0.1 collapse is a property of this model, not a forecast. Real markets have halts long before a 90% drawdown.</p>
+
+  <h2 class="s"><span>06</span>Is the simulated market realistic?</h2>
+  <p>A crash study is only as good as the market it crashes. The table checks the simulator against the stylized facts of real markets (Cont 2001). None of these is an input to the model: each has to emerge from the agents. Measured over <span id="sf-n">—</span> sessions (8 seeds × 10 trading days, 1-minute returns).</p>
+  <div class="wrap">
+  <table class="facts-t">
+    <thead><tr><th>Stylized fact</th><th>Real markets</th><th class="r">Mercury (median)</th><th>Holds?</th></tr></thead>
+    <tbody id="sf-table"></tbody>
+  </table>
+  </div>
+
+  <div class="grid2">
+    <div class="fig short"><div class="h"><b>FIG 5 · RETURN DISTRIBUTION</b><i>pooled, log density</i></div><canvas id="f-dist"></canvas>
+      <div class="lg"><span style="--c:var(--amb)">Mercury</span><span style="--c:var(--val)">Gaussian</span></div></div>
+    <div class="fig short"><div class="h"><b>FIG 6 · MEMORY</b><i>autocorrelation vs lag, log x</i></div><canvas id="f-acf"></canvas>
+      <div class="lg"><span style="--c:var(--tx)">returns</span><span style="--c:var(--amb)">|returns| (minutes)</span><span style="--c:var(--val)">order signs (orders)</span></div></div>
+    <div class="fig short"><div class="h"><b>FIG 7 · INTRADAY SEASONALITY</b><i>09:30 → 16:00</i></div><canvas id="f-intra"></canvas>
+      <div class="lg"><span style="--c:var(--amb)">volume share</span><span style="--c:var(--val)">mean spread</span></div></div>
+    <div class="fig short"><div class="h"><b>FIG 8 · METAORDER IMPACT</b><i>pooled · log–log</i></div><canvas id="f-impact"></canvas>
+      <div class="lg"><span style="--c:var(--amb)">measured</span><span style="--c:var(--faint)">√Q reference</span></div></div>
+  </div>
+  <p><b>What fails: square-root impact.</b> Empirically, a metaorder of size Q moves the price by ∝ √Q (Tóth et al. 2011). In Mercury, impact is flat at about 1.4 ticks across a 30× range of sizes. The reason is scale. The largest metaorders here reach about 0.1% of daily volume, and √Q impact at that size is smaller than the bounce from crossing the spread. Making metaorders larger destabilises the market: in calibration runs kurtosis exploded past 100. Making the latent order book produce √Q impact at realistic scale is the open problem in this model.</p>
+
+  <h2 class="s"><span>07</span>Against real data</h2>
+  <p>Literature values are a weak test. So the same estimators run on two real markets:</p>
+  <ul style="max-width:70ch;margin:0 0 14px 18px">
+    <li><b style="color:var(--val)">Nasdaq</b>: one full trading day of raw TotalView-ITCH 5.0 (30 Dec 2019). The order books of <span id="nq-syms">8 stocks</span> are rebuilt message by message from adds, executions, cancels and replaces. The <span id="nq-gb">3.5 GB</span> feed is streamed through the parser and never stored. See <code>tools/itch/</code>.</li>
+    <li><b style="color:var(--up)">BTC-USD</b>: Coinbase, live. Every trade is streamed into the <a href="../" style="color:var(--amb)">terminal</a> over the public WebSocket, so that comparison updates while you watch.</li>
+  </ul>
+  <div class="wrap">
+  <table class="facts-t">
+    <thead><tr><th>1-minute statistic</th><th class="r" style="color:var(--amb)">Mercury</th><th class="r" style="color:var(--val)">Nasdaq</th><th>Verdict</th></tr></thead>
+    <tbody id="nq-table"><tr><td colspan="4" class="ty">Nasdaq run pending: regenerate with the command below.</td></tr></tbody>
+  </table>
+  </div>
+  <div class="grid2">
+    <div class="fig short"><div class="h"><b>FIG 9 · ORDER-SIGN MEMORY</b><i>ACF vs lag in orders · log–log</i></div><canvas id="f-nq-sign"></canvas>
+      <div class="lg"><span style="--c:var(--amb)">Mercury</span><span style="--c:var(--val)">Nasdaq (median of stocks)</span></div></div>
+    <div class="fig short"><div class="h"><b>FIG 10 · INTRADAY VOLUME</b><i>share per 30 min</i></div><canvas id="f-nq-intra"></canvas>
+      <div class="lg"><span style="--c:var(--amb)">Mercury</span><span style="--c:var(--val)">Nasdaq</span></div></div>
+  </div>
+  <p id="nq-read" class="dim"></p>
+
+  <h3 class="sub">Closing the gaps</h3>
+  <p>The first version of the model failed this comparison in two places: its order flow had almost no short-lag memory (lag-1 sign ACF 0.06 against 0.45 on Nasdaq) and its intraday U was too shallow. Both have a known cause in real markets. Brokers slice retail market orders into bursts of child IOCs, and activity piles up at the bell. Version 2 adds exactly that and nothing else: each retail market order becomes a burst of about four child orders (<code>noise_slices</code>), and the open and close get a sharper activity bump, with the value's volatility following the fourth root of activity so the bell is busy without being ten times as volatile. Every other parameter is unchanged.</p>
+  <div class="wrap">
+  <table class="facts-t">
+    <thead><tr><th>Statistic</th><th class="r" style="color:var(--faint)">v1</th><th class="r" style="color:var(--amb)">v2 (now)</th><th class="r" style="color:var(--val)">Nasdaq</th><th>v1 → v2</th></tr></thead>
+    <tbody id="v2-table"></tbody>
+  </table>
+  </div>
+  <p class="dim">A first attempt made retail traders copy the last trade on the tape. It produced the memory, but it also amplified institutional selling until the arbitrageurs hit their position limit and the price detached from value in two of eight seeds. Slicing keeps net retail flow unchanged, so the market stays stable. The crash findings above were re-run on v2 and still hold.</p>
+
+  <h2 class="s"><span>08</span>Reproduce</h2>
+  <p>Every number on this page comes from two deterministic programs in the repository. The same seed gives the same tape, bit for bit, on native arm64/x86-64 and in WebAssembly.</p>
+<pre style="background:var(--p);border:1px solid var(--rule);padding:12px;overflow-x:auto;font-size:11.5px;color:var(--tx)">cmake -S . -B build -DCMAKE_BUILD_TYPE=Release &amp;&amp; cmake --build build
+./build/backend/sim/mercury_crash_experiment &gt; web/research/data/crash.json
+for s in 1 2 3 4 5 6 7 8; do
+  ./build/backend/sim/mercury_stylized_facts 2340000 $s &gt; web/research/data/stylized-seed$s.json
+done
+# real market: stream one Nasdaq day (nothing is written to disk)
+c++ -std=c++20 -O2 tools/itch/itch_stats.cpp -o itch_stats
+python3 tools/itch/stream.py https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/12302019.NASDAQ_ITCH50.gz \
+  | gunzip -c | ./itch_stats AAPL MSFT AMZN TSLA NVDA INTC SPY QQQ &gt; web/research/data/nasdaq.json</pre>
+
+  <ol class="refs">
+    <li>Cont, R. (2001). Empirical properties of asset returns: stylized facts and statistical issues. <i>Quantitative Finance</i> 1(2).</li>
+    <li>Duffie, D. (2010). Presidential address: Asset price dynamics with slow-moving capital. <i>Journal of Finance</i> 65(4).</li>
+    <li>Mitchell, M., Pedersen, L. H., Pulvino, T. (2007). Slow moving capital. <i>American Economic Review</i> 97(2).</li>
+    <li>Lillo, F., Farmer, J. D. (2004). The long memory of the efficient market. <i>Studies in Nonlinear Dynamics &amp; Econometrics</i> 8(3).</li>
+    <li>Gopikrishnan, P., Plerou, V., Amaral, L., Meyer, M., Stanley, H. E. (1999). Scaling of the distribution of fluctuations of financial market indices. <i>Physical Review E</i> 60(5).</li>
+    <li>Tóth, B. et al. (2011). Anomalous price impact and the critical nature of liquidity in financial markets. <i>Physical Review X</i> 1(2).</li>
+    <li>Avellaneda, M., Stoikov, S. (2008). High-frequency trading in a limit order book. <i>Quantitative Finance</i> 8(3).</li>
+    <li>CFTC &amp; SEC (2010). Findings regarding the market events of May 6, 2010.</li>
+  </ol>
+</div>
+<script type="module" src="research.js?v=2"></script>
+</body>
+</html>

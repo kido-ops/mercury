@@ -18,7 +18,8 @@ target_sources(
           src/domain.cpp
           src/price_level.cpp
           src/order_book.cpp
-          src/matching_engine.cpp)
+          src/matching_engine.cpp
+          src/node_pool.cpp)
 
 target_include_directories(
   mercury_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -42,4 +43,13 @@ endif()
 # dependency; see docs/decisions/0010-tcp-order-entry-gateway.md.
 if(MERCURY_BUILD_GATEWAY)
   add_subdirectory(gateway)
+endif()
+
+# Phase 4: agent-based market simulator (mercury_sim). Depends on mercury_core
+# only; added after tests/ to reuse the fetched GoogleTest targets.
+add_subdirectory(sim)
+
+# Phase 5: WebAssembly bindings, built only by the Emscripten toolchain.
+if(EMSCRIPTEN)
+  add_subdirectory(wasm)
 endif()

@@ -29,6 +29,7 @@ add_executable(
   sequence_test.cpp
   generated_test.cpp
   order_location_index_test.cpp
+  node_pool_test.cpp
   support/book_testing.cpp
   support/reference_engine.cpp)
 

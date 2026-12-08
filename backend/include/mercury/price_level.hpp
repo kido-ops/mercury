@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <list>
 
+#include "mercury/node_pool.hpp"
 #include "mercury/order.hpp"
 #include "mercury/types.hpp"
 
@@ -53,12 +54,16 @@ private:
   // type is resolved at the point it's parsed, not deferred to a complete-class
   // context the way a body or default argument would be. Access stays private
   // either way - only OrderBook (friend, see below) can hold one.
-  using iterator = std::list<Order>::iterator;
+  using OrderList = std::list<Order, PoolAllocator<Order>>;
+  using iterator = OrderList::iterator;
 
 public:
-  using const_iterator = std::list<Order>::const_iterator;
+  using const_iterator = OrderList::const_iterator;
 
   explicit PriceLevel(Price price) noexcept : price_{price} {}
+  /// Level whose list nodes come from an OrderBook's NodePools (ADR 0014).
+  PriceLevel(Price price, const PoolAllocator<Order>& alloc) noexcept
+      : price_{price}, orders_{alloc} {}
 
   [[nodiscard]] Price price() const noexcept { return price_; }
   [[nodiscard]] bool empty() const noexcept { return orders_.empty(); }
@@ -129,7 +134,7 @@ private:
   static void reduce_at(iterator it, Quantity::value_type new_quantity);
 
   Price price_;
-  std::list<Order> orders_;
+  OrderList orders_;
 };
 
 } // namespace mercury

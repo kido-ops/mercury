@@ -1,6 +1,22 @@
 # Mercury
 
-[![CI](https://github.com/ko-mode/mercury-exchange-simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/ko-mode/mercury-exchange-simulator/actions/workflows/ci.yml)
+[![CI](https://github.com/kido-ops/mercury/actions/workflows/ci.yml/badge.svg)](https://github.com/kido-ops/mercury/actions/workflows/ci.yml)
+
+**A stock exchange that does not exist, checked against one that does.** A C++20
+matching engine and an agent-based market run in the browser via WebAssembly.
+The market is used to study why flash crashes happen, and its statistics are
+compared with a full day of raw Nasdaq order data and live Bitcoin trades.
+
+**[Live terminal](https://mercury-exchange.vercel.app)** ·
+**[Research note](https://mercury-exchange.vercel.app/research/)** ·
+[How it was calibrated](docs/decisions/0017-order-slicing-and-intraday-calibration.md)
+
+![A forced seller dumps 100,000 lots in 20 seconds; the price falls about 12% and recovers as arbitrage capital returns](docs/img/crash.gif)
+
+*A forced seller dumps 100,000 lots in 20 s. Market makers hit their limits, the
+price falls ~12% below value and recovers as arbitrage capital arrives. This
+pace is the worst case in the [crash study](web/research/): selling faster trips
+the price band, selling slower gets absorbed.*
 
 Mercury is an educational electronic trading system written in modern C++. It is
 built as a study of how a real exchange core is engineered: a limit order book
@@ -16,6 +32,86 @@ Mercury is an educational electronic trading system focused on:
   reproducible builds.
 - **Measurable performance** — performance work is driven by benchmarks and
   profiles, never by intuition.
+
+## Live market, in your browser
+
+Phases 4–6 put Mercury under load. A deterministic **agent-based market** trades
+against the C++ engine and is compiled to **WebAssembly**. The browser draws it as
+a trading terminal: candles, depth ladder, time & sales and a live return
+distribution.
+
+```bash
+python3 -m http.server 5199 --directory web   # then open http://localhost:5199
+```
+
+- **It behaves like a market.** Fat tails (tail exponent ≈ 3.5), volatility
+  clustering, uncorrelated returns, long-memory order flow (γ ≈ 0.65) and an
+  intraday U-shape all *emerge* from the agents. A test suite pins them over three
+  independent five-day runs. Square-root impact does not, and the reason is
+  documented. See [ADR 0015](docs/decisions/0015-market-realism-and-crash-study.md).
+- **Agents.**
+  - Market makers quote post-only, skew for inventory and learn from flow.
+  - Arbitrageurs see the latent value and hold positions ∝ mispricing².
+  - Institutions split Pareto-sized metaorders into child orders.
+  - Trend followers.
+  - Retail flow arrives as a Hawkes process (branching ratio 0.67), and brokers
+    slice each market order into bursts of child orders.
+- **Same code, every platform.** The browser runs the exact `mercury_core` +
+  `mercury_sim` sources, and the trade tape is **bit-identical** on native arm64
+  and wasm32. That takes a portable xoshiro256** RNG, Irwin–Hall normals,
+  Pareto draws from `sqrt` plus a fixed Newton cube root (never `pow`/`log`),
+  `-ffp-contract=off` and no clocks. `node web/test/parity.mjs` checks it, and the
+  hash is shown live.
+- **Scenarios.** News shocks, a forced seller, a market-maker liquidity pull.
+  You can also trade against the agents through the same matching engine.
+
+### Research: a flash crash is a throughput problem
+
+[`web/research/`](web/research/) is a study run on this market, where the true
+price is known and never moves. Across 1,512 forced-seller runs, crash depth is a
+**phase transition** in the selling *rate* relative to arbitrage throughput.
+Below the threshold, size barely matters; above it, the price falls 30–60×
+further. The threshold comes from the agents' parameters, not a fit. The price
+band acts as a circuit breaker, so the most damaging sale is one paced *just*
+slowly enough to fill. The data comes from `mercury_crash_experiment` and
+`mercury_stylized_facts`; every figure is computed from that JSON in the page.
+
+### Checked against real markets
+
+The same estimators run on real data. **Nasdaq:** one full day of raw
+TotalView-ITCH; the order books are rebuilt message by message and the 3.5 GB
+feed is streamed through `tools/itch/`, never stored. **BTC-USD:** every
+Coinbase trade, streamed live into the terminal over the public WebSocket.
+The first comparison exposed two gaps: almost no short-lag order-flow memory
+(lag-1 sign ACF 0.06 vs 0.45) and a shallow intraday U
+([ADR 0016](docs/decisions/0016-real-market-comparison.md)). Model v2 adds broker
+slicing of retail orders and a sharper opening bell, and nothing else. Lag-1
+memory rose to 0.35, the tail exponent moved from 4.0 to 3.5 (Nasdaq 3.2), and
+the opening half hour went from 9% to 15% of volume (Nasdaq 22%). A first
+attempt, retail herding on the tape, was rejected because it destabilised the
+market ([ADR 0017](docs/decisions/0017-order-slicing-and-intraday-calibration.md)).
+
+### Core change: pooled node allocator
+
+The order book's containers (`std::map` levels, per-level `std::list` FIFOs, the
+order-location index) now allocate from per-book fixed-size free-list pools
+instead of `operator new`
+([ADR 0014](docs/decisions/0014-node-pool-allocator.md)). End to end, the
+simulator runs 26% faster with an identical tape hash; cancel paths improve the
+most.
+
+Design and calibration notes:
+[ADR 0012](docs/decisions/0012-agent-based-market-simulator.md) ·
+[ADR 0013](docs/decisions/0013-webassembly-build.md) ·
+[ADR 0014](docs/decisions/0014-node-pool-allocator.md) ·
+[ADR 0015](docs/decisions/0015-market-realism-and-crash-study.md) ·
+[ADR 0016](docs/decisions/0016-real-market-comparison.md) ·
+[ADR 0017](docs/decisions/0017-order-slicing-and-intraday-calibration.md).
+
+> Phases 0–3B (matching core, benchmarks, gateway, binary protocol) are the
+> original work of the Mercury project ([ko-mode/mercury-exchange-simulator](https://github.com/ko-mode/mercury-exchange-simulator), MIT).
+> Phases 4–6 (simulator, WebAssembly build, browser terminal), the pooled
+> allocator, the stylized-facts work and the crash study were added in this fork.
 
 ## Engineering highlights
 
@@ -86,9 +182,9 @@ market data, persistence, and any UI.
 | 1 | Limit order book + matching engine |
 | 2 | Benchmarking and profiling |
 | 3 | Networking / binary protocol *(current: 3B binary protocol; 3A TCP gateway done)* |
-| 4 | Market data + simulator |
+| 4 | Market data + simulator *(simulator done: ADR 0012)* |
 | 5 | Persistence / recovery |
-| 6 | Frontend / dashboard |
+| 6 | Frontend / dashboard *(done: WebAssembly + browser UI, ADR 0013)* |
 | 7 | Documentation / presentation polish *(this pass — no functional change)* |
 
 Each phase is additive and must not compromise the isolation of the matching
@@ -430,6 +526,12 @@ are annotated in place rather than rewritten.
 | [0009](docs/decisions/0009-order-location-index.md) | Order-location index: O(log N) lookup, `std::list` swap, measured trade-offs |
 | [0010](docs/decisions/0010-tcp-order-entry-gateway.md) | TCP gateway: Asio architecture *(text protocol superseded — see ADR 0011)* |
 | [0011](docs/decisions/0011-binary-order-entry-protocol.md) | Binary protocol v1: byte-level wire specification |
+| [0012](docs/decisions/0012-agent-based-market-simulator.md) | Deterministic agent-based market simulator *(amended by ADR 0015)* |
+| [0013](docs/decisions/0013-webassembly-build.md) | WebAssembly build, bit-identical tape across platforms |
+| [0014](docs/decisions/0014-node-pool-allocator.md) | Pooled node allocator for the order book |
+| [0015](docs/decisions/0015-market-realism-and-crash-study.md) | Stylized facts, and the crash-throughput study *(amended by ADR 0017)* |
+| [0016](docs/decisions/0016-real-market-comparison.md) | Comparison with real markets: Nasdaq ITCH and live Coinbase |
+| [0017](docs/decisions/0017-order-slicing-and-intraday-calibration.md) | Closing the gaps: retail order slicing and a sharper intraday U |
 
 ## Limitations and future work
 
@@ -441,7 +543,8 @@ only and adds none of this):
 - Persistence, write-ahead logging, snapshots, replay/recovery.
 - Authentication, TLS, multi-instrument routing, protocol checksums or
   sequence numbers, heartbeats, a protocol v2.
-- A frontend/dashboard, REST API, or WebSocket interface.
+- A REST API or WebSocket interface (the browser terminal runs the engine in-process via WebAssembly).
+- Square-root metaorder impact at realistic scale (ADR 0015).
 
 ## Formatting and lint
 

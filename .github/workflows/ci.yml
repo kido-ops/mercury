@@ -74,7 +74,11 @@ jobs:
         run: cmake --build build-san
 
       - name: Unit tests (sanitizers)
-        run: ctest --test-dir build-san --output-on-failure
+        # Long market simulations (millions of steps) are too slow under Debug +
+        # sanitizers; they run in the optimised build job above.
+        run: >
+          ctest --test-dir build-san --output-on-failure
+          -E "StylizedFactsTest|InformedTraderProfitsOnAverage"
 
   format:
     name: clang-format

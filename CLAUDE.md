@@ -48,6 +48,32 @@ End every implementation phase with a structured report containing:
 
 ## Current state
 
+Phases 4-6 (this fork): `backend/sim/` is a deterministic agent-based market
+on top of the engine (ADR 0012), `backend/wasm/` compiles it to WebAssembly,
+and `web/` is the browser UI (ADR 0013). The sim's tape must stay
+bit-identical between native and wasm: no <random> distributions, no
+transcendental math, no clocks, keep -ffp-contract=off. If agent logic or
+defaults change, update the golden hash in simulator_test.cpp and run
+`node web/test/parity.mjs`. Build wasm with `source scripts/wasm-env.sh`
+then `emcmake cmake -S . -B build-wasm ...` (see backend/wasm/CMakeLists.txt).
+
+The order book allocates its container nodes from per-book `NodePools`
+(`node_pool.hpp`, ADR 0014); `OrderBook` is move-constructible but not
+copyable or move-assignable. Market realism is pinned by `StylizedFactsTest`
+(median of 3 seeds; ADR 0015). Never judge a stylized fact on one seed. Use
+`scripts/calibrate.sh [steps] k=v ...` (8 seeds in parallel). In zsh, a
+`$cfg` holding several overrides must be expanded as `${=cfg}`, otherwise they
+silently arrive as one argument. The research page (`web/research/`) reads
+`web/research/data/*.json`; regenerate it with `mercury_crash_experiment` and
+`mercury_stylized_facts 2340000 <seed>` for seeds 1-8 whenever defaults change.
+Real-market data (ADR 0016): `tools/itch/` streams a public Nasdaq ITCH day
+through `itch_stats` into `web/research/data/nasdaq.json` (aggregates only, never
+commit raw ITCH). `web/real.js` reads Coinbase's public WebSocket/REST live in
+the browser. Retail market orders are sliced into child-order bursts
+(`noise_slices`, ADR 0017); `Trade::taker_order` gives one sign per order.
+
+### Original state (Phases 0-3B)
+
 Phase 3B is complete: a deterministic price-time-priority matching engine
 with integer-tick pricing, cancellation and replace, an order-location index
 (`docs/decisions/0009-order-location-index.md`) replacing the earlier O(N)

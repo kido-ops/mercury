@@ -4,9 +4,11 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <utility>
 
+#include "mercury/node_pool.hpp"
 #include "mercury/order.hpp"
 #include "mercury/price_level.hpp"
 #include "mercury/types.hpp"
@@ -70,7 +72,19 @@ void assert_index_consistent(const OrderBook& book);
 /// See docs/decisions/0009-order-location-index.md.
 class OrderBook {
 public:
-  explicit OrderBook(InstrumentId instrument) noexcept : instrument_{instrument} {}
+  explicit OrderBook(InstrumentId instrument);
+
+  // The containers' allocators point at *pools_, which lives on the heap.
+  //  - Move construction is safe: the unique_ptr moves, the heap NodePools
+  //    stays put, and the moved maps keep allocators that still point at it.
+  //  - Move assignment is not: the defaulted version would destroy this book's
+  //    pools while its old nodes are still alive. Deleted.
+  //  - Copying would make two books share one pool. Deleted.
+  OrderBook(const OrderBook&) = delete;
+  OrderBook& operator=(const OrderBook&) = delete;
+  OrderBook(OrderBook&&) noexcept = default;
+  OrderBook& operator=(OrderBook&&) = delete;
+  ~OrderBook() = default;
 
   [[nodiscard]] InstrumentId instrument() const noexcept { return instrument_; }
 
@@ -120,6 +134,12 @@ public:
 
   /// Whether an OrderId is currently resting anywhere in this book.
   [[nodiscard]] bool contains(OrderId id) const noexcept { return locations_.contains(id); }
+
+  /// Container nodes currently drawn from this book's pools (diagnostics and
+  /// leak tests: an empty book holds zero).
+  [[nodiscard]] std::size_t pooled_nodes() const noexcept {
+    return pools_ ? pools_->live_blocks() : 0;
+  }
 
 private:
   friend class MatchingEngine;
@@ -176,13 +196,22 @@ private:
 
   InstrumentId instrument_;
 
+  // Declared before every container so it is constructed first and destroyed
+  // last: all list, level-map and index nodes are carved from these pools
+  // (ADR 0014) instead of one malloc/free per node.
+  std::unique_ptr<NodePools> pools_;
+
+  template <typename Compare>
+  using LevelMap =
+      std::map<Price, PriceLevel, Compare, PoolAllocator<std::pair<const Price, PriceLevel>>>;
+
   // Baseline representation (internal only - see
   // docs/decisions/0003-order-book-baseline.md). Each side is an ordered map
   // whose comparator puts the best price at begin(), so best-price lookup and
   // priority-order traversal need no extra bookkeeping. The concrete type is
   // private on purpose: Phase 2 may benchmark and replace it.
-  std::map<Price, PriceLevel, std::greater<>> bids_; // highest price first
-  std::map<Price, PriceLevel, std::less<>> asks_;    // lowest price first
+  LevelMap<std::greater<>> bids_; // highest price first
+  LevelMap<std::less<>> asks_;    // lowest price first
 
   // Where a resting order actually sits: which side/price it's at (to find or
   // erase its level) and a handle straight to its node (to act on it with no
@@ -198,7 +227,9 @@ private:
     Price price;
     PriceLevel::iterator it;
   };
-  std::map<OrderId, OrderLocation> locations_;
+  std::map<OrderId, OrderLocation, std::less<OrderId>,
+           PoolAllocator<std::pair<const OrderId, OrderLocation>>>
+      locations_;
 
   std::size_t bid_order_count_ = 0;
   std::size_t ask_order_count_ = 0;

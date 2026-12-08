@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mercury · simulated exchange</title>
+<meta name="description" content="A C++20 matching engine and agent-based market compiled to WebAssembly. Fat tails, volatility clustering, long-memory order flow and square-root impact emerge from the agents; the tape is bit-identical to the native build.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,300..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=3">
+</head>
+<body>
+<header class="bar">
+  <div class="sym">
+    <b>MRC·SIM</b><span class="ex">SIMULATED · NOT A REAL SECURITY</span>
+  </div>
+  <div class="last">
+    <b id="q-last">—</b>
+    <span id="q-chg" class="chg">—</span>
+  </div>
+  <dl class="quote">
+    <div><dt>Bid</dt><dd id="q-bid" class="up">—</dd></div>
+    <div><dt>Ask</dt><dd id="q-ask" class="dn">—</dd></div>
+    <div><dt>Sprd</dt><dd id="q-spr">—</dd></div>
+    <div><dt>VWAP</dt><dd id="q-vwap">—</dd></div>
+    <div><dt>Vol</dt><dd id="q-vol">—</dd></div>
+    <div><dt>Regime</dt><dd id="q-reg">—</dd></div>
+  </dl>
+  <div class="clock"><span id="q-sess">—</span><b id="q-time">09:30:00.0</b></div>
+</header>
+
+<section class="intro" id="intro" aria-label="What this is">
+  <p><b>A stock exchange that does not exist.</b> Every order on this screen comes from simulated traders: market makers, arbitrageurs, institutions and retail. They trade through a C++ matching engine compiled to WebAssembly and running in your browser. Nothing is scripted: the price, the crashes and the fat tails emerge from the agents. At the bottom, the same statistics are measured on a real Nasdaq day and on live Bitcoin.</p>
+  <div class="cta">
+    <button data-shock="crash" class="go">Trigger a flash crash</button>
+    <a href="#real">Compare with real markets ↓</a>
+    <a href="research/">Read the research →</a>
+    <button class="x" id="intro-x" aria-label="Hide introduction">×</button>
+  </div>
+</section>
+
+<main class="term">
+  <section class="p chart">
+    <h2><span>MRC·SIM · 1 MIN</span><label class="tog"><input type="checkbox" id="show-value"> true value</label><em id="ohlc" class="ohlc"></em></h2>
+    <div class="banner" id="banner" role="status" aria-live="polite"></div>
+    <canvas id="candles"></canvas>
+    <canvas id="volume"></canvas>
+  </section>
+
+  <section class="p ladder-p">
+    <h2><span>DEPTH</span><em id="imb"></em></h2>
+    <div class="ladder" id="ladder"></div>
+    <canvas id="depth"></canvas>
+  </section>
+
+  <section class="p tas-p">
+    <h2><span>TIME &amp; SALES</span><em>blocks ≥ 500</em></h2>
+    <div class="tas" id="tas"></div>
+  </section>
+
+  <section class="p facts">
+    <h2><span>RETURN DISTRIBUTION</span><em id="kurt"></em></h2>
+    <canvas id="hist"></canvas>
+    <p class="cap">1-minute returns, log density. <span style="color:var(--dim)">Bars</span>: this session, live. <span style="color:var(--amb)">Steps</span>: 80 sessions of the native build (8 seeds). <span style="color:var(--val)">Curve</span>: Gaussian. Fat tails are not an input: they emerge from the agents and the volatility regime.</p>
+  </section>
+
+  <section class="p agents-p">
+    <h2><span>PARTICIPANTS</span><em>P&amp;L marked to mid</em></h2>
+    <table>
+      <thead><tr><th>Agent</th><th class="r">P&amp;L $</th><th class="r">Pos</th><th class="r">Volume</th></tr></thead>
+      <tbody id="agents"></tbody>
+    </table>
+  </section>
+
+  <section class="p ctl">
+    <h2><span>SESSION</span><em id="perf"></em></h2>
+    <div class="keys">
+      <button id="pause" data-k="SPACE">Pause</button>
+      <label class="spd">Speed <input type="range" id="speed" min="0" max="6" step="1" value="3"><b id="speed-v">60×</b></label>
+    </div>
+    <div class="keys">
+      <label class="seed">Seed <input type="number" id="seed" value="42"></label>
+      <button id="reset" data-k="R">Reset</button>
+      <span class="hash" title="FNV-1a over every fill. The native C++ build prints the same hash for the same seed and inputs.">tape <b id="hash">—</b></span>
+    </div>
+    <h3>Events</h3>
+    <div class="keys ev">
+      <button data-shock="up" data-k="1">Good news +3%</button>
+      <button data-shock="down" data-k="2">Bad news −3%</button>
+      <button data-shock="crash" data-k="3" class="hot">Forced seller</button>
+      <button data-shock="pull" data-k="4" class="hot">MMs pull quotes</button>
+    </div>
+    <h3>Order entry</h3>
+    <div class="keys">
+      <label class="seed">Qty <input type="number" id="qty" value="200" min="1"></label>
+      <button id="buy" class="buy" data-k="B">Buy mkt</button>
+      <button id="sell" class="sell" data-k="S">Sell mkt</button>
+    </div>
+    <div class="keys">
+      <label class="seed">Px <input type="number" id="limit" step="0.01"></label>
+      <button id="bid">Bid</button>
+      <button id="offer">Offer</button>
+      <button id="cxl" data-k="C">Cancel</button>
+    </div>
+    <p class="msg" id="msg">Orders route through the same C++ matching engine as the agents: price-time priority, integer ticks, ±price band on marketable orders.</p>
+    <details class="params">
+      <summary>Market structure</summary>
+      <div id="params"></div>
+    </details>
+  </section>
+
+  <section class="p real" id="real">
+    <h2><span>MERCURY VS REAL MARKETS</span><em id="rl-status">connecting to Coinbase…</em></h2>
+    <div class="real-grid">
+      <div>
+        <h3>Order-sign memory · ACF vs lag (orders), log–log</h3>
+        <canvas id="rl-sign"></canvas>
+      </div>
+      <div>
+        <h3>1-minute returns · log density vs Gaussian</h3>
+        <canvas id="rl-dist"></canvas>
+      </div>
+      <div>
+        <table id="rl-table"></table>
+        <div class="tas rl-tape" id="rl-tape"></div>
+      </div>
+    </div>
+    <p class="cap"><b style="color:#ffa31a">Mercury</b>: 80 simulated sessions. <b style="color:#6fb6ff">Nasdaq</b>: one full trading day of raw TotalView-ITCH, the order book of 8 stocks rebuilt message by message. <b style="color:#25c26e">BTC-USD</b>: every trade on Coinbase right now, streamed live into this page, plus 7 days of 1-minute candles. Same estimators for all three. The green sign-memory line sharpens as live orders arrive.</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <span>C++20 matching engine · agent-based market · WebAssembly · tape bit-identical to native</span>
+  <a href="research/">Research: a flash crash is a throughput problem →</a>
+  <a href="https://github.com/kido-ops/mercury" rel="noopener">Source</a>
+</footer>
+
+<div id="boot" class="boot">LOADING ENGINE</div>
+<script type="module" src="app.js?v=3"></script>
+<script type="module" src="real.js?v=2"></script>
+</body>
+</html>

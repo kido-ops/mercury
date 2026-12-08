@@ -7,6 +7,12 @@
 
 namespace mercury {
 
+OrderBook::OrderBook(InstrumentId instrument)
+    : instrument_{instrument}, pools_{std::make_unique<NodePools>()},
+      bids_{PoolAllocator<std::pair<const Price, PriceLevel>>{*pools_}},
+      asks_{PoolAllocator<std::pair<const Price, PriceLevel>>{*pools_}},
+      locations_{PoolAllocator<std::pair<const OrderId, OrderLocation>>{*pools_}} {}
+
 void OrderBook::add_order(const Order& order) {
   if (order.instrument() != instrument_) {
     throw std::invalid_argument{"OrderBook::add_order: order is for a different instrument"};
@@ -25,7 +31,8 @@ void OrderBook::add_order(const Order& order) {
 }
 
 template <typename LevelMap> void OrderBook::insert_into_side(LevelMap& side, const Order& order) {
-  const auto [level_it, level_created] = side.try_emplace(order.price(), order.price());
+  const auto [level_it, level_created] =
+      side.try_emplace(order.price(), order.price(), PoolAllocator<Order>{*pools_});
   PriceLevel& level = level_it->second;
 
   // Track whether append() succeeded so the catch block knows whether there is

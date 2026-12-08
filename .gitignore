@@ -31,3 +31,6 @@ Thumbs.db
 /benchmark_result.json
 /*_benchmark.json
 LastTest.log
+
+# --- Local Claude Code config ---
+/.claude/
