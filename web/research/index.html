@@ -7,29 +7,30 @@
 <meta name="description" content="In an agent-based market where the true price is known, flash-crash depth is a phase transition in the selling rate relative to arbitrage throughput, not a function of size. Plus: which stylized facts of real markets the simulator reproduces, and which it does not.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,300..700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../style.css?v=2">
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Inter+Tight:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css?v=4">
 <style>
-  body{font-size:13px;line-height:1.65}
+  body{font-family:var(--sans);font-size:15px;line-height:1.6}
+  .top,.kicker,.meta,h2.s span,.fig,.facts-t,.heat,code,pre,h3.sub,.cap,ol.find li::before,.refs{font-family:var(--f)}
   .doc{max-width:980px;margin:0 auto;padding:0 16px 80px}
-  .top{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0;border-bottom:1px solid var(--rule2);font-size:10px;letter-spacing:.12em;color:var(--dim);font-variation-settings:'wdth' 75}
+  .top{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0;border-bottom:1px solid var(--rule2);font-size:10px;letter-spacing:.12em;color:var(--dim)}
   .top a{color:var(--amb);text-decoration:none}
   .top a:hover{text-decoration:underline}
   header.hd{padding:56px 0 28px;border-bottom:1px solid var(--rule)}
-  .kicker{font-size:10px;letter-spacing:.16em;color:var(--amb);font-variation-settings:'wdth' 75}
-  h1{margin:14px 0 18px;font-size:clamp(24px,4.4vw,40px);line-height:1.12;font-weight:600;letter-spacing:-.015em;font-variation-settings:'wdth' 100;max-width:22ch}
-  .lede{max-width:66ch;color:var(--tx);font-size:14px}
+  .kicker{font-size:10px;letter-spacing:.16em;color:var(--amb)}
+  h1{margin:14px 0 18px;font-size:clamp(28px,5vw,48px);line-height:1.06;font-weight:600;letter-spacing:-.03em;max-width:20ch}
+  .lede{max-width:62ch;color:var(--tx);font-size:17px;line-height:1.55}
   .lede b{color:var(--amb);font-weight:500}
   .meta{display:flex;flex-wrap:wrap;gap:6px 24px;margin-top:22px;font-size:10.5px;color:var(--dim)}
   .meta b{color:var(--tx);font-weight:500}
-  h2.s{display:flex;gap:14px;align-items:baseline;margin:56px 0 14px;font-size:15px;font-weight:600;letter-spacing:.01em;font-variation-settings:'wdth' 100}
-  h2.s span{color:var(--amb);font-size:10px;letter-spacing:.14em;font-variation-settings:'wdth' 75}
+  h2.s{display:flex;gap:14px;align-items:baseline;margin:60px 0 14px;font-size:22px;font-weight:600;letter-spacing:-.02em}
+  h2.s span{color:var(--amb);font-size:10px;letter-spacing:.14em}
   p{max-width:70ch;margin:0 0 14px}
   p.dim{color:var(--dim)}
   em.k{font-style:normal;color:var(--amb)}
   code{font:inherit;color:var(--val)}
   .fig{margin:22px 0 10px;border:1px solid var(--rule);background:var(--p)}
-  .fig .h{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:7px 10px;border-bottom:1px solid var(--rule);font-size:10px;letter-spacing:.1em;font-variation-settings:'wdth' 75}
+  .fig .h{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:7px 10px;border-bottom:1px solid var(--rule);font-size:10px;letter-spacing:.1em}
   .fig .h b{color:var(--amb);font-weight:600}
   .fig .h i{font-style:normal;color:var(--dim);letter-spacing:.04em}
   .fig canvas{height:340px}
@@ -58,7 +59,7 @@
   ol.find li::before{content:counter(f,decimal-leading-zero);color:var(--amb);font-size:11px;padding-top:2px}
   .refs{font-size:11px;color:var(--dim);max-width:none}
   .refs li{margin:0 0 6px}
-  h3.sub{margin:34px 0 10px;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--amb);font-variation-settings:'wdth' 75}
+  h3.sub{margin:34px 0 10px;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--amb)}
 </style>
 </head>
 <body>
@@ -210,6 +211,6 @@ python3 tools/itch/stream.py https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/12302019.
     <li>CFTC &amp; SEC (2010). Findings regarding the market events of May 6, 2010.</li>
   </ol>
 </div>
-<script type="module" src="research.js?v=2"></script>
+<script type="module" src="research.js?v=4"></script>
 </body>
 </html>
