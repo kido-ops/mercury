@@ -34,3 +34,4 @@ LastTest.log
 
 # --- Local Claude Code config ---
 /.claude/
+/web/.vercel/

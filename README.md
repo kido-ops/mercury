@@ -7,8 +7,8 @@ matching engine and an agent-based market run in the browser via WebAssembly.
 The market is used to study why flash crashes happen, and its statistics are
 compared with a full day of raw Nasdaq order data and live Bitcoin trades.
 
-**[Live terminal](https://mercury-exchange.vercel.app)** ·
-**[Research note](https://mercury-exchange.vercel.app/research/)** ·
+**[Live terminal](https://mercury-sim.vercel.app)** ·
+**[Research note](https://mercury-sim.vercel.app/research/)** ·
 [How it was calibrated](docs/decisions/0017-order-slicing-and-intraday-calibration.md)
 
 ![A forced seller dumps 100,000 lots in 20 seconds; the price falls about 12% and recovers as arbitrage capital returns](docs/img/crash.gif)
