@@ -30,7 +30,7 @@ void OrderBook::add_order(const Order& order) {
   }
 }
 
-template <typename LevelMap> void OrderBook::insert_into_side(LevelMap& side, const Order& order) {
+template <typename SideMap> void OrderBook::insert_into_side(SideMap& side, const Order& order) {
   const auto [level_it, level_created] =
       side.try_emplace(order.price(), order.price(), PoolAllocator<Order>{*pools_});
   PriceLevel& level = level_it->second;
@@ -94,8 +94,8 @@ const PriceLevel* OrderBook::ask_level(Price price) const noexcept {
   return it == asks_.end() ? nullptr : &it->second;
 }
 
-template <typename LevelMap>
-void OrderBook::consume_front_impl(LevelMap& side, std::size_t& side_order_count, Price price,
+template <typename SideMap>
+void OrderBook::consume_front_impl(SideMap& side, std::size_t& side_order_count, Price price,
                                    Quantity::value_type quantity) {
   const auto it = side.find(price);
   assert(it != side.end() && "consume_front: no level at that price");
@@ -127,8 +127,8 @@ void OrderBook::consume_front(Side side, Price price, Quantity::value_type quant
   }
 }
 
-template <typename LevelMap>
-void OrderBook::remove_from_side(LevelMap& side, std::size_t& side_order_count,
+template <typename SideMap>
+void OrderBook::remove_from_side(SideMap& side, std::size_t& side_order_count,
                                  const OrderLocation& loc) {
   const auto level_it = side.find(loc.price);
   assert(level_it != side.end() && "remove_from_side: no level at the indexed price");

@@ -236,23 +236,23 @@ private:
 
   // Shared body of consume_front() for whichever side map applies. Declared
   // here, defined (and instantiated for both sides) in order_book.cpp.
-  template <typename LevelMap>
-  void consume_front_impl(LevelMap& side, std::size_t& side_order_count, Price price,
+  template <typename SideMap>
+  void consume_front_impl(SideMap& side, std::size_t& side_order_count, Price price,
                           Quantity::value_type quantity);
 
   // Shared body of add_order() for whichever side map applies: creates the
   // level if needed, appends, and indexes the result, rolling back on
   // exception so the book is left exactly as found. Defined (and instantiated
   // for both sides) in order_book.cpp.
-  template <typename LevelMap> void insert_into_side(LevelMap& side, const Order& order);
+  template <typename SideMap> void insert_into_side(SideMap& side, const Order& order);
 
   // Shared body of remove_resting() for whichever side map applies: erases the
   // node at `loc.it` via the level found at `loc.price`, fixes the side count,
   // and drops an emptied level. Defined (and instantiated for both sides) in
   // order_book.cpp. Does not touch locations_ - the caller erases the index
   // entry once this returns.
-  template <typename LevelMap>
-  void remove_from_side(LevelMap& side, std::size_t& side_order_count, const OrderLocation& loc);
+  template <typename SideMap>
+  void remove_from_side(SideMap& side, std::size_t& side_order_count, const OrderLocation& loc);
 
   // Mutable PriceLevel* for a location's (side, price), or nullptr - used by
   // reduce_resting() to reach the level that owns `loc.it`. O(log #levels).
